@@ -1,4 +1,4 @@
-﻿name: Build iOS IPA
+﻿name: Build and Upload iOS to TestFlight
 
 on:
   workflow_dispatch:
@@ -7,19 +7,38 @@ on:
       - main
 
 jobs:
-  build-ios:
-    runs-on: macos-latest
+  build-and-upload:
+    runs-on: macos-14
     steps:
-      - name: Checkout code
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Flutter
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Set up Flutter
         run: |
-          git clone https://github.com/flutter/flutter.git -b stable --depth 1 $HOME/flutter
+          git clone https://github.com/flutter/flutter.git -b stable $HOME/flutter
           echo "$HOME/flutter/bin" >> $GITHUB_PATH
 
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build iOS without codesign
-        run: flutter build ipa --release --no-codesign
+      - name: Set up App Store Connect API Key
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          echo "${{ secrets.APPSTORE_PRIVATE_KEY }}" > ~/.appstoreconnect/private_keys/AuthKey_${{ secrets.APPSTORE_KEY_ID }}.p8
+
+      - name: Build iOS IPA with Flutter
+        run: |
+          flutter build ipa --release
+
+      - name: Upload to TestFlight
+        run: |
+          xcrun altool --upload-app -f build/ios/ipa/*.ipa \
+            --type ios \
+            --apiKey ${{ secrets.APPSTORE_KEY_ID }} \
+            --apiIssuer ${{ secrets.APPSTORE_ISSUER_ID }}
