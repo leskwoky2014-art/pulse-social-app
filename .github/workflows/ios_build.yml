@@ -61,7 +61,6 @@ jobs:
               lines = f.readlines()
 
           new_lines = []
-          skip_next_dev_team = False
           for i, line in enumerate(lines):
               if "DEVELOPMENT_TEAM =" in line:
                   indent = line[:len(line) - len(line.lstrip())]
@@ -77,7 +76,6 @@ jobs:
           with open(path, "w", encoding="utf-8") as f:
               f.writelines(new_lines)
           '
-          grep -n "DEVELOPMENT_TEAM" ios/Runner.xcodeproj/project.pbxproj || true
 
           xcodebuild -workspace ios/Runner.xcworkspace \
             -scheme Runner \
@@ -87,6 +85,7 @@ jobs:
             DEVELOPMENT_TEAM="25KS75DQGV" \
             PRODUCT_BUNDLE_IDENTIFIER="com.projectpulse.hk" \
             CODE_SIGN_STYLE=Automatic \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_${KEY_ID}.p8" \
             -authenticationKeyID "$KEY_ID" \
