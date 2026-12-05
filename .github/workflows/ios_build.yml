@@ -36,36 +36,42 @@ jobs:
           mkdir -p ~/.appstoreconnect/private_keys
           echo "${{ secrets.APPSTORE_PRIVATE_KEY }}" > ~/.appstoreconnect/private_keys/AuthKey_${{ secrets.APPSTORE_KEY_ID }}.p8
 
+      - name: Regenerate Clean iOS Project and Configure Signing
+        run: |
+          rm -rf ios
+          flutter create --platforms=ios --org com.projectpulse .
+          flutter pub get
+
+          python3 -c '
+          import re
+          path = "ios/Runner.xcodeproj/project.pbxproj"
+          team_id = "${{ secrets.APPSTORE_TEAM_ID }}".strip()
+          with open(path, "r", encoding="utf-8") as f:
+              content = f.read()
+
+          content = re.sub(r"PRODUCT_BUNDLE_IDENTIFIER\s*=\s*[^;]+;", "PRODUCT_BUNDLE_IDENTIFIER = com.projectpulse.hk;", content)
+
+          def add_team_to_build_settings(match):
+              block = match.group(0)
+              if "DEVELOPMENT_TEAM" in block:
+                  return re.sub(r"DEVELOPMENT_TEAM\s*=\s*[^;]*;", f"DEVELOPMENT_TEAM = {team_id};", block)
+              return re.sub(r"(PRODUCT_BUNDLE_IDENTIFIER\s*=\s*com\.projectpulse\.hk;)", rf"\1\n\t\t\t\tDEVELOPMENT_TEAM = {team_id};", block)
+
+          content = re.sub(r"buildSettings\s*=\s*\{.*?\n\t\t\};", add_team_to_build_settings, content, flags=re.DOTALL)
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(content)
+          print("Configured clean pbxproj with team:", team_id)
+          '
+
       - name: Build and Export IPA
         run: |
-          flutter pub get
           flutter build ios --release --no-codesign
           if [ -f ios/Podfile ]; then
             cd ios
             pod install
             cd ..
           fi
-
-          python3 -c '
-          path = "ios/Runner.xcodeproj/project.pbxproj"
-          team_id = "${{ secrets.APPSTORE_TEAM_ID }}".strip()
-          with open(path, "r", encoding="utf-8") as f:
-              lines = f.readlines()
-
-          new_lines = []
-          for line in lines:
-              if "DEVELOPMENT_TEAM =" in line:
-                  indent = line[:len(line) - len(line.lstrip())]
-                  new_lines.append(f"{indent}DEVELOPMENT_TEAM = {team_id};\n")
-              else:
-                  new_lines.append(line)
-                  if "PRODUCT_BUNDLE_IDENTIFIER =" in line and not any("DEVELOPMENT_TEAM =" in x for x in lines):
-                      indent = line[:len(line) - len(line.lstrip())]
-                      new_lines.append(f"{indent}DEVELOPMENT_TEAM = {team_id};\n")
-
-          with open(path, "w", encoding="utf-8") as f:
-              f.writelines(new_lines)
-          '
 
           xcodebuild -workspace ios/Runner.xcworkspace \
             -scheme Runner \
