@@ -1,4 +1,4 @@
-name: my_social_app
+﻿name: my_social_app
 description: "A new Flutter project."
 publish_to: 'none'
 version: 1.0.0+1
@@ -23,20 +23,15 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.4
 
 flutter:
   uses-material-design: true
-
   assets:
-    - assets/images/
-    - assets/images/MBTI/
-    - assets/images/gift/
-    - assets/videos/
-    - assets/images/entertainment/
-    - assets/images/festival/
-    - assets/images/food/
-    - assets/images/leisure/
-    - assets/images/party/
-    - assets/images/sport/
-    - assets/images/training/
-    - assets/images/travel/
+    - assets/images/app_icon.png
+
+flutter_launcher_icons:
+  android: false
+  ios: true
+  image_path: "assets/images/app_icon.png"
+  remove_alpha_ios: true
