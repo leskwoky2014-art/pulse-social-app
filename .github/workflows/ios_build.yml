@@ -85,7 +85,6 @@ jobs:
             DEVELOPMENT_TEAM="25KS75DQGV" \
             PRODUCT_BUNDLE_IDENTIFIER="com.projectpulse.hk" \
             CODE_SIGN_STYLE=Automatic \
-            CODE_SIGN_IDENTITY="Apple Distribution" \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_${KEY_ID}.p8" \
             -authenticationKeyID "$KEY_ID" \
