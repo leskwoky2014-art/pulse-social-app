@@ -48,35 +48,21 @@ jobs:
             cd ..
           fi
 
-          python3 -c '
-          path = "ios/Runner.xcodeproj/project.pbxproj"
-          team_id = "${{ secrets.APPSTORE_TEAM_ID }}".strip()
-          with open(path, "r", encoding="utf-8") as f:
-              lines = f.readlines()
-
-          out = []
-          for line in lines:
-              if "DEVELOPMENT_TEAM =" in line:
-                  indent = line[:len(line) - len(line.lstrip())]
-                  out.append(f"{indent}DEVELOPMENT_TEAM = {team_id};\n")
-              elif "PRODUCT_BUNDLE_IDENTIFIER =" in line:
-                  indent = line[:len(line) - len(line.lstrip())]
-                  out.append(f"{indent}PRODUCT_BUNDLE_IDENTIFIER = com.projectpulse.hk;\n")
-                  out.append(f"{indent}DEVELOPMENT_TEAM = {team_id};\n")
-              else:
-                  out.append(line)
-
-          with open(path, "w", encoding="utf-8") as f:
-              f.writelines(out)
-          print("Set DEVELOPMENT_TEAM to:", team_id)
-          '
+          mkdir -p build/ios
+          cat << EOF > build/ios/Signing.xcconfig
+          DEVELOPMENT_TEAM = ${{ secrets.APPSTORE_TEAM_ID }}
+          PRODUCT_BUNDLE_IDENTIFIER = com.projectpulse.hk
+          CODE_SIGN_STYLE = Automatic
+          EOF
 
           xcodebuild -workspace ios/Runner.xcworkspace \
             -scheme Runner \
             -configuration Release \
             -sdk iphoneos \
             -archivePath build/ios/archive/Runner.xcarchive \
+            -xcconfig build/ios/Signing.xcconfig \
             DEVELOPMENT_TEAM="${{ secrets.APPSTORE_TEAM_ID }}" \
+            PRODUCT_BUNDLE_IDENTIFIER="com.projectpulse.hk" \
             CODE_SIGN_STYLE=Automatic \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_${{ secrets.APPSTORE_KEY_ID }}.p8" \
@@ -84,7 +70,6 @@ jobs:
             -authenticationKeyIssuerID "${{ secrets.APPSTORE_ISSUER_ID }}" \
             archive
 
-          mkdir -p build/ios
           cat << 'EOF' > build/ios/ExportOptions.plist
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
