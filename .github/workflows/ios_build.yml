@@ -32,6 +32,7 @@ jobs:
       - name: Build and Export IPA
         run: |
           flutter pub get
+          flutter build ios --release --no-codesign
           cd ios
           pod install
           cd ..
