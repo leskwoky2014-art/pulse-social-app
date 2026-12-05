@@ -55,8 +55,28 @@ jobs:
             cd ..
           fi
 
-          LC_ALL=C sed -i '' "s/DEVELOPMENT_TEAM = [^;]*;/DEVELOPMENT_TEAM = ${TEAM_ID};/g" ios/Runner.xcodeproj/project.pbxproj
-          LC_ALL=C sed -i '' "s/PRODUCT_BUNDLE_IDENTIFIER = [^;]*;/PRODUCT_BUNDLE_IDENTIFIER = com.projectpulse.hk;/g" ios/Runner.xcodeproj/project.pbxproj
+          python3 -c '
+          path = "ios/Runner.xcodeproj/project.pbxproj"
+          with open(path, "r", encoding="utf-8") as f:
+              lines = f.readlines()
+
+          new_lines = []
+          skip_next_dev_team = False
+          for i, line in enumerate(lines):
+              if "DEVELOPMENT_TEAM =" in line:
+                  indent = line[:len(line) - len(line.lstrip())]
+                  new_lines.append(f"{indent}DEVELOPMENT_TEAM = 25KS75DQGV;\n")
+              elif "PRODUCT_BUNDLE_IDENTIFIER =" in line:
+                  indent = line[:len(line) - len(line.lstrip())]
+                  new_lines.append(f"{indent}PRODUCT_BUNDLE_IDENTIFIER = com.projectpulse.hk;\n")
+                  if i + 1 >= len(lines) or "DEVELOPMENT_TEAM =" not in lines[i + 1]:
+                      new_lines.append(f"{indent}DEVELOPMENT_TEAM = 25KS75DQGV;\n")
+              else:
+                  new_lines.append(line)
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.writelines(new_lines)
+          '
           grep -n "DEVELOPMENT_TEAM" ios/Runner.xcodeproj/project.pbxproj || true
 
           xcodebuild -workspace ios/Runner.xcworkspace \
@@ -64,7 +84,7 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -archivePath build/ios/archive/Runner.xcarchive \
-            DEVELOPMENT_TEAM="$TEAM_ID" \
+            DEVELOPMENT_TEAM="25KS75DQGV" \
             PRODUCT_BUNDLE_IDENTIFIER="com.projectpulse.hk" \
             CODE_SIGN_STYLE=Automatic \
             -allowProvisioningUpdates \
@@ -74,7 +94,7 @@ jobs:
             archive
 
           mkdir -p build/ios
-          cat << EOF > build/ios/ExportOptions.plist
+          cat << 'EOF' > build/ios/ExportOptions.plist
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -84,7 +104,7 @@ jobs:
             <key>signingStyle</key>
             <string>automatic</string>
             <key>teamID</key>
-            <string>${TEAM_ID}</string>
+            <string>25KS75DQGV</string>
           </dict>
           </plist>
           EOF
