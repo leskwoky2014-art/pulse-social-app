@@ -48,12 +48,34 @@ jobs:
             cd ..
           fi
 
+          python3 -c '
+          path = "ios/Runner.xcodeproj/project.pbxproj"
+          team_id = "${{ secrets.APPSTORE_TEAM_ID }}".strip()
+          with open(path, "r", encoding="utf-8") as f:
+              lines = f.readlines()
+
+          out = []
+          for line in lines:
+              if "DEVELOPMENT_TEAM =" in line:
+                  indent = line[:len(line) - len(line.lstrip())]
+                  out.append(f"{indent}DEVELOPMENT_TEAM = {team_id};\n")
+              elif "PRODUCT_BUNDLE_IDENTIFIER =" in line:
+                  indent = line[:len(line) - len(line.lstrip())]
+                  out.append(f"{indent}PRODUCT_BUNDLE_IDENTIFIER = com.projectpulse.hk;\n")
+                  out.append(f"{indent}DEVELOPMENT_TEAM = {team_id};\n")
+              else:
+                  out.append(line)
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.writelines(out)
+          print("Set DEVELOPMENT_TEAM to:", team_id)
+          '
+
           xcodebuild -workspace ios/Runner.xcworkspace \
             -scheme Runner \
             -configuration Release \
             -sdk iphoneos \
             -archivePath build/ios/archive/Runner.xcarchive \
-            PRODUCT_BUNDLE_IDENTIFIER="com.projectpulse.hk" \
             DEVELOPMENT_TEAM="${{ secrets.APPSTORE_TEAM_ID }}" \
             CODE_SIGN_STYLE=Automatic \
             -allowProvisioningUpdates \
