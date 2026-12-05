@@ -21,7 +21,14 @@ jobs:
 
       - name: Set up Flutter
         run: |
-          git clone https://github.com/flutter/flutter.git -b stable $HOME/flutter
+          for i in 1 2 3; do
+            rm -rf $HOME/flutter
+            if git clone --depth 1 https://github.com/flutter/flutter.git -b stable $HOME/flutter; then
+              break
+            fi
+            echo "Retry $i cloning Flutter..."
+            sleep 5
+          done
           echo "$HOME/flutter/bin" >> $GITHUB_PATH
 
       - name: Set up App Store Connect API Key
