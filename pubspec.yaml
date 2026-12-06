@@ -28,7 +28,28 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/images/
     - assets/images/app_icon.png
+    - assets/images/food/
+    - assets/images/training/
+    - assets/images/leisure/
+    - assets/images/party/
+    # 備用容錯目錄（若其他畫面仍有引用 assets/icons 或 assets/food 亦不會漏包）
+    - assets/icons/
+    - assets/icons/food/
+    - assets/icons/travel/
+    - assets/icons/sport/
+    - assets/icons/training/
+    - assets/icons/leisure/
+    - assets/icons/entertainment/
+    - assets/icons/party/
+    - assets/food/
+    - assets/travel/
+    - assets/sport/
+    - assets/training/
+    - assets/leisure/
+    - assets/entertainment/
+    - assets/party/
 
 flutter_launcher_icons:
   android: false
