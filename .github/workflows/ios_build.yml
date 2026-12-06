@@ -68,7 +68,7 @@ jobs:
           rm -rf ios
           flutter create --platforms=ios --org com.projectpulse .
           flutter pub get
-          flutter build ios --release --no-codesign
+          flutter build ios --release --no-codesign --build-name=1.0.0 --build-number=2
           if [ -f ios/Podfile ]; then
             cd ios
             pod install
@@ -76,8 +76,24 @@ jobs:
           fi
 
           python3 -c '
-          path = "ios/Runner.xcodeproj/project.pbxproj"
-          with open(path, "r", encoding="utf-8") as f:
+          plist_path = "ios/Runner/Info.plist"
+          with open(plist_path, "r", encoding="utf-8") as f:
+              content = f.read()
+
+          target = "<key>CFBundleDevelopmentRegion</key>"
+          permissions = """<key>NSPhotoLibraryUsageDescription</key>
+          <string>PULSE 需要存取相簿以更換使用者個人頭像及上傳活動聚會照片。</string>
+          <key>NSCameraUsageDescription</key>
+          <string>PULSE 需要相機權限以拍攝並上傳活動聚會照片。</string>
+          """
+          if "<key>NSPhotoLibraryUsageDescription</key>" not in content:
+              content = content.replace(target, permissions + target, 1)
+
+          with open(plist_path, "w", encoding="utf-8") as f:
+              f.write(content)
+
+          proj_path = "ios/Runner.xcodeproj/project.pbxproj"
+          with open(proj_path, "r", encoding="utf-8") as f:
               lines = f.readlines()
 
           new_lines = []
@@ -93,7 +109,7 @@ jobs:
               else:
                   new_lines.append(line)
 
-          with open(path, "w", encoding="utf-8") as f:
+          with open(proj_path, "w", encoding="utf-8") as f:
               f.writelines(new_lines)
           '
 
