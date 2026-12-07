@@ -17,7 +17,6 @@ class CreateGroupDetailScreen extends StatefulWidget {
   final String categoryTitle;
   final String subCategoryTitle;
   final String subCategoryIcon;
-
   const CreateGroupDetailScreen({
     super.key,
     required this.selectedDate,
@@ -27,7 +26,6 @@ class CreateGroupDetailScreen extends StatefulWidget {
     required this.subCategoryTitle,
     required this.subCategoryIcon,
   });
-
   @override
   State<CreateGroupDetailScreen> createState() => _CreateGroupDetailScreenState();
 }
@@ -50,15 +48,12 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
     '洗錢',
     '假證',
   ];
-
   final SupabaseClient _supabase = Supabase.instance.client;
   final AppSharedState _shared = AppSharedState.instance;
   final ImagePicker _picker = ImagePicker();
-
   String get _currentUserId => _shared.resolveActiveUserIdentity().trim();
   bool _isFinalStep = false;
   bool _isPublishing = false;
-
   final TextEditingController _groupNameController = TextEditingController();
   final TextEditingController _venueNameController = TextEditingController();
   final TextEditingController _addressController = TextEditingController();
@@ -72,19 +67,16 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
   bool _needApproval = true;
   bool _lockScanCheckIn = true;
   final TextEditingController _remarkController = TextEditingController();
-
   XFile? _pickedCoverFile;
   String _pickedCoverPath = '';
   String _pickedCoverName = '';
   Uint8List? _pickedCoverBytes;
   double _coverScale = 1.0;
   Offset _coverOffset = Offset.zero;
-
   XFile? _pickedVideoFile;
   String _pickedVideoName = '';
   double _videoScale = 1.0;
   Offset _videoOffset = Offset.zero;
-
   @override
   void dispose() {
     _groupNameController.dispose();
@@ -406,6 +398,9 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
     if (includeMediaColumns) {
       payload['cover_url'] = coverUrl;
       payload['video_url'] = videoUrl;
+      payload['video_scale'] = _videoScale;
+      payload['video_offset_x'] = _videoOffset.dx;
+      payload['video_offset_y'] = _videoOffset.dy;
     }
     return payload;
   }
@@ -1564,7 +1559,6 @@ class _TechActionButton extends StatefulWidget {
   final int flowSeconds;
   final VoidCallback onConfirmed;
   final Widget child;
-
   const _TechActionButton({
     required this.height,
     this.isPrimary = true,
@@ -1572,7 +1566,6 @@ class _TechActionButton extends StatefulWidget {
     required this.onConfirmed,
     required this.child,
   });
-
   @override
   State<_TechActionButton> createState() => _TechActionButtonState();
 }
@@ -1583,7 +1576,6 @@ class _TechActionButtonState extends State<_TechActionButton>
   late final Animation<double> _lampPulse;
   late final AnimationController _flowController;
   bool _isTriggering = false;
-
   @override
   void initState() {
     super.initState();

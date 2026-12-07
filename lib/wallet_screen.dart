@@ -26,6 +26,7 @@ class _WalletScreenState extends State<WalletScreen>
   final InAppPurchase _iap = InAppPurchase.instance;
 
   bool _isProcessingPurchase = false;
+  bool _isScanningGifts = false;
   bool _storeAvailable = false;
   Map<String, ProductDetails> _productMap = {};
   StreamSubscription<List<PurchaseDetails>>? _purchaseSub;
@@ -131,7 +132,8 @@ class _WalletScreenState extends State<WalletScreen>
           details.status == PurchaseStatus.restored) {
         final matchedTier = _rechargeTiers.firstWhere(
           (t) => t['productId'].toString() == details.productID,
-          orElse: () => {'price': 0, 'points': 0, 'productId': details.productID},
+          orElse: () =>
+              {'price': 0, 'points': 0, 'productId': details.productID},
         );
         final int price = (matchedTier['price'] as int?) ?? 0;
         final int points = (matchedTier['points'] as int?) ?? 0;
@@ -214,8 +216,37 @@ class _WalletScreenState extends State<WalletScreen>
     final String uid = _shared.resolveActiveUserIdentity();
     if (uid.isEmpty) return;
 
+    if (_isScanningGifts) return;
+    _isScanningGifts = true;
+
     try {
-      // 進入錢包時，自動掃描收到的禮物訊息結算入庫
+      await _shared.initOrSyncWithSupabase(uid);
+
+      final profileRow = await Supabase.instance.client
+          .from('profiles')
+          .select('claimed_gift_ids')
+          .eq('id', uid)
+          .maybeSingle();
+
+      final Set<String> claimedSet = <String>{};
+
+      if (profileRow != null && profileRow['claimed_gift_ids'] != null) {
+        final dynamic rawList = profileRow['claimed_gift_ids'];
+        if (rawList is List) {
+          for (final item in rawList) {
+            final s = item.toString().trim();
+            if (s.isNotEmpty) claimedSet.add(s);
+          }
+        }
+      }
+
+      final prefs = await SharedPreferences.getInstance();
+      final String storageKey = 'claimed_gift_msg_ids_$uid';
+      final List<String> localList = prefs.getStringList(storageKey) ?? [];
+      for (final s in localList) {
+        if (s.trim().isNotEmpty) claimedSet.add(s.trim());
+      }
+
       final List incomingGifts = await Supabase.instance.client
           .from('chat_messages')
           .select('id, gift_name')
@@ -223,43 +254,51 @@ class _WalletScreenState extends State<WalletScreen>
           .eq('msg_type', 'gift');
 
       if (incomingGifts.isNotEmpty) {
-        final prefs = await SharedPreferences.getInstance();
-        final List<String> claimedGiftMsgIds =
-            prefs.getStringList('claimed_gift_msg_ids_$uid') ?? [];
-
         int newlyClaimedCount = 0;
+        bool hasStateUpdated = false;
 
         for (final g in incomingGifts) {
           if (g is! Map) continue;
           final String mid = (g['id'] ?? '').toString().trim();
           final String giftName = (g['gift_name'] ?? '').toString().trim();
 
-          if (mid.isNotEmpty && !claimedGiftMsgIds.contains(mid)) {
-            claimedGiftMsgIds.add(mid);
+          if (mid.isNotEmpty && !claimedSet.contains(mid)) {
+            claimedSet.add(mid);
             if (giftName.isNotEmpty) {
               final asset = _shared.findAssetByTitle(giftName);
               if (asset != null) {
                 asset['gifted'] = ((asset['gifted'] as int?) ?? 0) + 1;
                 newlyClaimedCount++;
+                hasStateUpdated = true;
               }
             }
           }
         }
 
-        if (newlyClaimedCount > 0) {
-          await prefs.setStringList(
-              'claimed_gift_msg_ids_$uid', claimedGiftMsgIds);
+        if (hasStateUpdated && newlyClaimedCount > 0) {
+          final List<String> updatedList = claimedSet.toList();
+          await prefs.setStringList(storageKey, updatedList);
           await _shared.syncGiftCountsToSupabase();
+
+          try {
+            await Supabase.instance.client
+                .from('profiles')
+                .update({'claimed_gift_ids': updatedList})
+                .eq('id', uid);
+          } catch (err) {
+            debugPrint('ℹ️ 寫入 claimed_gift_ids 至 profiles 略過: $err');
+          }
+
           _showFlyBanner('已自動入庫 $newlyClaimedCount 件受贈禮物',
               accentColor: _neonYellow);
         }
       }
     } catch (e) {
-      debugPrint('ℹ️ 錢包自動收禮結算略過: $e');
+      debugPrint('ℹ️ 錢包收禮同步檢查略過: $e');
+    } finally {
+      _isScanningGifts = false;
+      if (!_isDisposed && mounted) setState(() {});
     }
-
-    await _shared.initOrSyncWithSupabase(uid);
-    if (!_isDisposed && mounted) setState(() {});
   }
 
   String _formatNowTime() {
@@ -505,7 +544,8 @@ class _WalletScreenState extends State<WalletScreen>
         backgroundColor: _bgDark,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new, color: _neonBlue, size: 18),
+          icon: const Icon(Icons.arrow_back_ios_new,
+              color: _neonBlue, size: 18),
           onPressed: () => Navigator.pop(context),
         ),
         title: const Text(
@@ -519,14 +559,16 @@ class _WalletScreenState extends State<WalletScreen>
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.refresh_rounded, color: _neonBlue, size: 20),
+            icon: const Icon(Icons.refresh_rounded,
+                color: _neonBlue, size: 20),
             onPressed: _refreshFromSupabase,
             tooltip: '重新同步雲端庫存',
           ),
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
-          child: Container(height: 1, color: _neonBlue.withValues(alpha: 0.28)),
+          child: Container(
+              height: 1, color: _neonBlue.withValues(alpha: 0.28)),
         ),
       ),
       body: Stack(

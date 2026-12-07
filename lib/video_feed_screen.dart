@@ -19,7 +19,6 @@ class VideoFeedScreen extends StatefulWidget {
   final int? initialCategoryIndex;
   final int initialSubCategoryIndex;
   final String initialDateFilter;
-
   const VideoFeedScreen({
     super.key,
     this.initialCity = '香港',
@@ -28,7 +27,6 @@ class VideoFeedScreen extends StatefulWidget {
     this.initialSubCategoryIndex = 0,
     this.initialDateFilter = '全部',
   });
-
   @override
   State<VideoFeedScreen> createState() => _VideoFeedScreenState();
 }
@@ -44,11 +42,9 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
   static const Color _neonRed = Color(0xFFFF4B72);
   static const FontWeight _thinWeight = FontWeight.w300;
   static const String _allSubCategoryLabel = '全部小類';
-
   final AppSharedState _shared = AppSharedState.instance;
   final SupabaseClient _supabase = Supabase.instance.client;
   final PageController _videoPageController = PageController();
-
   bool _isDisposed = false;
   bool _isBootstrapping = false;
   String _lastObservedUid = '';
@@ -60,17 +56,14 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
   String _preloadedNextUrl = '';
   int _lastSyncedVideoIndex = -1;
   String _lastSyncedVideoUrl = '';
-
   late String selectedCity;
   late String selectedDistrict;
   int? selectedCategoryIndex;
   late int selectedSubCategoryIndex;
   late String selectedDateFilter;
-
   final Set<String> _bookmarkedGroupIds = {};
   final Map<String, Map<String, dynamic>> _creatorProfiles = {};
   final Map<int, VideoPlayerController> _controllers = {};
-
   final mainCategories = const [
     {
       'title': '美食旅行',
@@ -93,7 +86,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       'image': 'assets/images/parties_festival.png',
     },
   ];
-
   final subCategoryLists = const [
     [
       {'title': '燒烤派對', 'icon': 'assets/images/food/bbq_grill.png'},
@@ -144,19 +136,14 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       {'title': '泳池派對', 'icon': 'assets/images/party/pool_party.png'},
     ],
   ];
-
   bool get _isLoggedIn =>
       _shared.isAuthenticated &&
       _shared.resolveActiveUserIdentity().trim().isNotEmpty;
-
   String get _currentUid => _shared.resolveActiveUserIdentity().trim();
-
   int get _maxActiveHostedLimit =>
       _shared.isMonthlyCardActive ? _vipMaxActiveHosted : _freeMaxActiveHosted;
-
   int get _maxActiveJoinedLimit =>
       _shared.isMonthlyCardActive ? _vipMaxActiveJoined : _freeMaxActiveJoined;
-
   Future<bool> _ensureLoggedIn(String message) async {
     if (_isLoggedIn) return true;
     _stopAllVideos();
@@ -175,7 +162,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     }
     return ok;
   }
-
   @override
   void initState() {
     super.initState();
@@ -191,7 +177,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     selectedDateFilter = widget.initialDateFilter;
     _bootstrapVideoFeed();
   }
-
   void _onSharedStateChanged() {
     if (_isDisposed || !mounted) return;
     final String nowUid = _currentUid;
@@ -206,7 +191,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     }
     setState(() {});
   }
-
   Future<void> _bootstrapVideoFeed({bool forceModeration = false}) async {
     if (_isBootstrapping || _isDisposed) return;
     _isBootstrapping = true;
@@ -230,7 +214,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       _isBootstrapping = false;
     }
   }
-
   void _addReportedVariants(String rawId) {
     final String clean = rawId.trim();
     if (clean.isEmpty) return;
@@ -242,7 +225,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       _reportedGroupIds.add('group_$clean');
     }
   }
-
   bool _isGroupReported(String rawGroupId) {
     final String gid = rawGroupId.trim();
     if (gid.isEmpty) return false;
@@ -251,7 +233,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
         (gid.startsWith('group_') &&
             _reportedGroupIds.contains(gid.replaceFirst('group_', '')));
   }
-
   Future<void> _loadReportedGroupsFromSupabase() async {
     if (!_isLoggedIn) {
       _reportedGroupIds.clear();
@@ -288,7 +269,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       debugPrint('ℹ️ 讀取已舉報組局紀錄略過: $e');
     }
   }
-
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_isDisposed || !mounted) return;
@@ -300,7 +280,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       _resumeCurrentVideo();
     }
   }
-
   @override
   void dispose() {
     _isDisposed = true;
@@ -310,7 +289,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     _disposeAllControllers();
     super.dispose();
   }
-
   void _disposeControllerAt(int idx) {
     final ctrl = _controllers.remove(idx);
     if (ctrl == null) return;
@@ -320,7 +298,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       ctrl.dispose();
     } catch (_) {}
   }
-
   void _disposeAllControllers() {
     final List<VideoPlayerController> snapshot = _controllers.values.toList();
     _controllers.clear();
@@ -336,7 +313,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       } catch (_) {}
     }
   }
-
   void _pruneDistantControllers() {
     final toRemove = [
       for (final key in _controllers.keys)
@@ -346,7 +322,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       _disposeControllerAt(k);
     }
   }
-
   void _stopAllVideos() {
     for (final c in _controllers.values) {
       try {
@@ -355,7 +330,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       } catch (_) {}
     }
   }
-
   void _resumeCurrentVideo() {
     final existing = _controllers[_currentVideoIndex];
     if (existing != null && existing.value.isInitialized) {
@@ -366,7 +340,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       } catch (_) {}
     }
   }
-
   void _togglePlayPauseByTap() {
     final existing = _controllers[_currentVideoIndex];
     if (existing == null || !existing.value.isInitialized) return;
@@ -384,7 +357,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       });
     } catch (_) {}
   }
-
   Future _pushPaused(Widget page, {VoidCallback? onAfterReturn}) async {
     _stopAllVideos();
     final result = await Navigator.push(
@@ -400,8 +372,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     }
     return result;
   }
-
-  /// 直接以網路串流建立播放器，不寫入本機磁碟快取以免佔用儲存空間
   VideoPlayerController? _createStreamVideoController(String rawUrl) {
     final clean = rawUrl.trim();
     if (clean.isEmpty) return null;
@@ -415,13 +385,12 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       return null;
     }
   }
-
   Future<void> _loadGroupsFromSupabase() async {
     try {
       final res = await _supabase
           .from('groups')
           .select(
-              'id, creator_id, group_name, venue_name, address, event_date, start_time, city, district, category_title, sub_category_title, max_members, enrolled_count, fee_description, age_range_text, require_approval, lock_scan_check_in, remark_text, notice_text, created_at, status, is_dismissed, dismissed_at, cover_url, video_url, group_members, pending_applicants')
+              'id, creator_id, group_name, venue_name, address, event_date, start_time, city, district, category_title, sub_category_title, max_members, enrolled_count, fee_description, age_range_text, require_approval, lock_scan_check_in, remark_text, notice_text, created_at, status, is_dismissed, dismissed_at, cover_url, video_url, video_scale, video_offset_x, video_offset_y, group_members, pending_applicants')
           .order('created_at', ascending: false);
       if (!_isDisposed && mounted) {
         final List rows = res as List;
@@ -432,7 +401,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       debugPrint('❌ VideoFeed 讀取 Supabase groups 失敗: $e');
     }
   }
-
   Future<void> _loadBookmarksFromSupabase() async {
     if (!_isLoggedIn) {
       _bookmarkedGroupIds.clear();
@@ -459,7 +427,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       debugPrint('ℹ️ 讀取 group_bookmarks 略過: $e');
     }
   }
-
   Future<void> _toggleBookmarkForGroup(String rawGroupId) async {
     if (!await _ensureLoggedIn('請先登入或註冊以收藏活動')) return;
     final String gid = rawGroupId.trim();
@@ -496,7 +463,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       debugPrint('❌ 更新 group_bookmarks 失敗: $e');
     }
   }
-
   Future<void> _fetchCreatorProfiles(List groupRows) async {
     final Set<String> creatorUids = {
       for (final r in groupRows)
@@ -525,7 +491,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       }
     } catch (_) {}
   }
-
   DateTime? _parseEventDateTime(String dateStr, String timeStr) {
     try {
       final parts = dateStr.replaceAll('/', '-').trim().split('-');
@@ -543,7 +508,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       return null;
     }
   }
-
   bool _isGroupActive(Map g) {
     final String statusVal = (g['status'] ?? '').toString().trim();
     if (g['is_dismissed'] == true || statusVal == 'dismissed') return false;
@@ -563,7 +527,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     }
     return false;
   }
-
   bool _isMatchDateFilter(Map g) {
     final dt = _parseEventDateTime(
       (g['event_date'] ?? '').toString().trim(),
@@ -587,7 +550,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
         return !eventDay.isBefore(today) && !eventDay.isAfter(sixtyDaysLater);
     }
   }
-
   bool _matchesGroupRow(
     Map g, {
     String? district,
@@ -635,7 +597,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     }
     return true;
   }
-
   bool _isCurrentUserMemberInGroup(Map g, String myUid) {
     final rawMembers = g['group_members'];
     if (rawMembers is! List) return false;
@@ -644,7 +605,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
         (m['userId'] ?? m['user_id'] ?? '').toString().trim() == myUid &&
         myUid.isNotEmpty);
   }
-
   int _countMyActiveHostedGroups() {
     if (!_isLoggedIn) return 0;
     final String myUid = _currentUid;
@@ -656,7 +616,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     }
     return count;
   }
-
   int _countMyActiveJoinedGroups() {
     if (!_isLoggedIn) return 0;
     final String myUid = _currentUid;
@@ -671,7 +630,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     }
     return count;
   }
-
   List<String> _districtsForCity(String city) {
     if (city == '深圳') {
       return const [
@@ -689,14 +647,12 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     }
     return const ['香港島', '九龍', '新界'];
   }
-
   String _resolveEffectiveDistrict(Map currentDistrictData) {
     if (currentDistrictData.containsKey(selectedDistrict)) {
       return selectedDistrict;
     }
     return currentDistrictData.keys.first.toString();
   }
-
   Map _getDynamicDistrictStats(String? activeCatTitle, String? activeSubTitle) {
     final districts = _districtsForCity(selectedCity);
     final Map result = {
@@ -722,7 +678,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     }
     return result;
   }
-
   int _getCloudCountForSubCategory(
     String subTitle,
     String? activeCatTitle,
@@ -742,7 +697,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     }
     return count;
   }
-
   List _getActiveSubCategories(
     int? catIndex,
     String? activeCatTitle,
@@ -764,7 +718,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
         },
     ];
   }
-
   int _priorityTier(Map m) {
     final bool ad = m['hasAd'] == true;
     final bool vip = m['hasMonthlyCard'] == true;
@@ -772,7 +725,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     if (!ad && vip) return 1;
     return 2;
   }
-
   List _buildFilteredAndSortedVideos(
     String? catTitle,
     String? subTitle,
@@ -794,6 +746,17 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       final String hostNickname = (creatorProfile['nickname'] ??
               (creatorUid.isNotEmpty ? creatorUid : '組局發起人'))
           .toString();
+
+      final double scaleVal = (raw['video_scale'] is num)
+          ? (raw['video_scale'] as num).toDouble()
+          : (double.tryParse((raw['video_scale'] ?? '').toString()) ?? 1.0);
+      final double offX = (raw['video_offset_x'] is num)
+          ? (raw['video_offset_x'] as num).toDouble()
+          : (double.tryParse((raw['video_offset_x'] ?? '').toString()) ?? 0.0);
+      final double offY = (raw['video_offset_y'] is num)
+          ? (raw['video_offset_y'] as num).toDouble()
+          : (double.tryParse((raw['video_offset_y'] ?? '').toString()) ?? 0.0);
+
       pool.add({
         'id': 'cloud_${raw['id']}',
         'groupId': (raw['id'] ?? '').toString(),
@@ -808,8 +771,8 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
         'venueName': (raw['venue_name'] ?? '精選場地').toString(),
         'videoUrl': (raw['video_url'] ?? '').toString(),
         'coverUrl': (raw['cover_url'] ?? '').toString(),
-        'videoScale': 1.0,
-        'videoOffset': Offset.zero,
+        'videoScale': scaleVal,
+        'videoOffset': Offset(offX, offY),
         'hasAd': false,
         'hasMonthlyCard': creatorProfile['is_monthly_active'] == true,
         'isSelectedTarget': false,
@@ -820,7 +783,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     pool.sort((a, b) => _priorityTier(a as Map).compareTo(_priorityTier(b as Map)));
     return pool;
   }
-
   void _preloadNextVideoIfNeeded(List videoList, int effectiveIndex) {
     final int nextIdx = effectiveIndex + 1;
     if (nextIdx >= videoList.length) return;
@@ -848,7 +810,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       } catch (_) {}
     }).catchError((_) {});
   }
-
   void _syncVideoForCurrentItem(List videoList, int effectiveIndex) {
     if (_isDisposed ||
         !mounted ||
@@ -915,7 +876,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       debugPrint('❌ 短片初始化失敗: $e');
     });
   }
-
   void _applyFilterChange(VoidCallback updater) {
     _disposeAllControllers();
     setState(() {
@@ -925,7 +885,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     });
     if (_videoPageController.hasClients) _videoPageController.jumpToPage(0);
   }
-
   void _showLimitDialog({required String title, required String message}) {
     _stopAllVideos();
     showDialog(
@@ -974,7 +933,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       ),
     );
   }
-
   Future<void> _onTapJoinActivity(BuildContext context, String? catTitle,
       String? subTitle, Map? currentVideo) async {
     if (!await _ensureLoggedIn('請先登入或註冊以參加活動')) return;
@@ -992,7 +950,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     }
     _openDetailScreen(context, catTitle, subTitle, targetItem: currentVideo);
   }
-
   Future<void> _onTapCreateNewGroup() async {
     if (!await _ensureLoggedIn('請先登入或註冊以發起新組局')) return;
     await _loadGroupsFromSupabase();
@@ -1015,7 +972,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       },
     );
   }
-
   void _openDetailScreen(
       BuildContext context, String? catTitle, String? subTitle,
       {Map? targetItem}) async {
@@ -1057,7 +1013,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       },
     );
   }
-
   void _openCommentsSheet(
     BuildContext context, {
     required String groupId,
@@ -1079,7 +1034,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       if (!_isDisposed && mounted && !_isPausedByTap) _resumeCurrentVideo();
     });
   }
-
   Future<void> _blockGroupAuthor(String hostUid, String hostName) async {
     if (!await _ensureLoggedIn('請先登入或註冊以封鎖發起人')) return;
     final String cleanUid = hostUid.trim();
@@ -1096,7 +1050,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       accentColor: _neonRed,
     );
   }
-
   Future<void> _blacklistGroupAuthor(String hostUid, String hostName) async {
     if (!await _ensureLoggedIn('請先登入或註冊以拉黑發起人')) return;
     final String cleanUid = hostUid.trim();
@@ -1154,7 +1107,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       accentColor: _neonRed,
     );
   }
-
   Future<void> _reportGroup(
     String groupId,
     String groupTitle,
@@ -1290,7 +1242,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       accentColor: ok ? _neonRed : _neonYellow,
     );
   }
-
   void _showGroupMoreActionsSheet(Map currentVideo) async {
     if (!await _ensureLoggedIn('請先登入或註冊以使用更多操作')) return;
     _stopAllVideos();
@@ -1374,7 +1325,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       if (!_isDisposed && mounted && !_isPausedByTap) _resumeCurrentVideo();
     });
   }
-
   @override
   Widget build(BuildContext context) {
     final String? currentCatTitle = selectedCategoryIndex != null
@@ -1418,7 +1368,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     final bool isCurrentBookmarked = _isLoggedIn &&
         currentGroupId.isNotEmpty &&
         _bookmarkedGroupIds.contains(currentGroupId);
-
     final cityItems = const ['香港', '深圳'];
     final districtKeys = _districtsForCity(selectedCity);
     final districtItems = [
@@ -1451,7 +1400,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     final String displayHostAvatarUrl =
         (currentVideo['hostAvatarUrl'] ?? '').toString().trim();
     final double topInset = MediaQuery.of(context).padding.top;
-
     return DefaultTextStyle.merge(
       style: const TextStyle(fontWeight: _thinWeight),
       child: Scaffold(
@@ -1510,6 +1458,11 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
                           final bool hasVip = item['hasMonthlyCard'] == true;
                           final String videoUrl =
                               (item['videoUrl'] ?? '').toString().trim();
+                          final double itemScale =
+                              (item['videoScale'] as double?) ?? 1.0;
+                          final Offset itemOffset =
+                              (item['videoOffset'] as Offset?) ?? Offset.zero;
+
                           final VideoPlayerController? controller =
                               (idx == effectiveVideoIndex)
                                   ? _controllers[idx]
@@ -1520,7 +1473,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
                               idx == effectiveVideoIndex &&
                                   isVideoReady &&
                                   _isPausedByTap;
-
                           return GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: _togglePlayPauseByTap,
@@ -1529,8 +1481,18 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
                               children: [
                                 Container(color: baseColor),
                                 if (isVideoReady)
-                                  SizedBox.expand(
-                                    child: VideoPlayer(controller),
+                                  Center(
+                                    child: Transform.translate(
+                                      offset: itemOffset,
+                                      child: Transform.scale(
+                                        scale: itemScale,
+                                        child: SizedBox(
+                                          width: controller.value.size.width,
+                                          height: controller.value.size.height,
+                                          child: VideoPlayer(controller),
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 Container(
                                   decoration: BoxDecoration(
@@ -1992,7 +1954,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       ),
     );
   }
-
   Widget _buildNeonSideActionButton({
     required IconData icon,
     required String label,
@@ -2039,7 +2000,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       ),
     );
   }
-
   Widget _buildPopupDropdown({
     required List items,
     required String selectedText,

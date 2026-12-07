@@ -11,17 +11,16 @@ class AppSharedState extends ChangeNotifier {
   AppSharedState._();
   static final AppSharedState instance = AppSharedState._();
   final SupabaseClient _supabase = Supabase.instance.client;
-
   static const String _prefsKeyUserId = 'persisted_user_id_v1';
   static const String _prefsKeyUserName = 'persisted_user_name_v1';
   static const String _prefsKeyExplicitLogout = 'persisted_explicit_logout_v1';
-
   String currentUserId = '';
   String currentUserName = '遊客';
   String currentUserAvatarUrl = '';
   int pointsBalance = 0;
   int monthlyCardDays = 0;
   bool isMonthlyCardActive = false;
+  bool hasUnlockedStickerPack = false;
   String favoriteGift = '無需求';
   String userMbti = '';
   bool isSquareActive = true;
@@ -29,19 +28,15 @@ class AppSharedState extends ChangeNotifier {
   final String sessionGuestId =
       'guest_${DateTime.now().millisecondsSinceEpoch}';
   final Set<String> squareReadPostIds = <String>{};
-
   bool get isAuthenticated => currentUserId.trim().isNotEmpty;
   bool get isGuestMode => !isAuthenticated;
-
   List<bool> paidFriendSlotsUnlocked = [false, false, false, false, false];
   final Map<String, DateTime> friendExpiresAtByUid = {};
   final Set<String> blockedUserIds = <String>{};
   final Set<String> blacklistedUserIds = <String>{};
   final Set<String> blockedGroupIds = <String>{};
-
   void Function(String message, {Duration holdDuration, Color accentColor})?
       onTechBannerRequested;
-
   void showTechBanner(
     String message, {
     Duration holdDuration = const Duration(seconds: 2),
@@ -447,7 +442,6 @@ class AppSharedState extends ChangeNotifier {
   String _monitoredGroupId = '';
   final Map<String, Map<String, dynamic>> _latestGroupRowById = {};
   final Map<String, String> _lastGroupSnapshotSigById = {};
-
   final List giftAssets = [
     {
       'key': 'monthly_card',
@@ -626,7 +620,6 @@ class AppSharedState extends ChangeNotifier {
     int selfCount = (asset['self'] as int?) ?? 0;
     int giftedCount = (asset['gifted'] as int?) ?? 0;
     if (selfCount + giftedCount < 1) return false;
-
     // 優先消耗不能轉贈的受贈月卡
     if (giftedCount > 0) {
       giftedCount -= 1;
@@ -635,11 +628,9 @@ class AppSharedState extends ChangeNotifier {
     }
     asset['self'] = selfCount;
     asset['gifted'] = giftedCount;
-
     final int newDays = monthlyCardDays + addDays;
     monthlyCardDays = newDays;
     isMonthlyCardActive = newDays > 0;
-
     final String uid = resolveActiveUserIdentity();
     if (uid.isNotEmpty) {
       try {
@@ -658,6 +649,27 @@ class AppSharedState extends ChangeNotifier {
             'is_monthly_active': newDays > 0,
           });
         } catch (_) {}
+      }
+    }
+    _safeNotifyListeners();
+    return true;
+  }
+
+  /// 消耗 1 張廣告卡解鎖 12 款大表情包功能，並同步至 Supabase profiles
+  Future<bool> unlockStickerPackWithAdCard() async {
+    if (hasUnlockedStickerPack) return true;
+    final bool consumed = consumeCardForSelfUse('廣告卡', quantity: 1) ||
+        consumeCardForSelfUse('ad_card', quantity: 1);
+    if (!consumed) return false;
+    hasUnlockedStickerPack = true;
+    final String uid = resolveActiveUserIdentity();
+    if (uid.isNotEmpty) {
+      try {
+        await _supabase.from('profiles').update({
+          'has_unlocked_stickers': true,
+        }).eq('id', uid);
+      } catch (e) {
+        debugPrint('ℹ️ [AppSharedState] 更新 has_unlocked_stickers 略過: $e');
       }
     }
     _safeNotifyListeners();
@@ -830,7 +842,6 @@ class AppSharedState extends ChangeNotifier {
   }
 
   void notifyStateChanged() => _safeNotifyListeners();
-
   Map<String, dynamic>? getLatestGroupRow(String groupId) {
     final String gid = groupId.trim();
     if (gid.isNotEmpty) return _latestGroupRowById[gid];
@@ -1075,7 +1086,6 @@ class AppSharedState extends ChangeNotifier {
   }
 
   List userInterestTags = ['探店', '微醺酒吧', '茶飲咖啡'];
-
   void updateUserMbti(String mbti) {
     userMbti = mbti.trim().toUpperCase();
   }
@@ -1200,6 +1210,9 @@ class AppSharedState extends ChangeNotifier {
           monthlyCardDays = (data['monthly_card_days'] as int?) ?? monthlyCardDays;
           isMonthlyCardActive = monthlyCardDays > 0;
         }
+        if (data['has_unlocked_stickers'] != null) {
+          hasUnlockedStickerPack = data['has_unlocked_stickers'] == true;
+        }
         if (data['gift_counts'] is Map) {
           importGiftCountsMap(data['gift_counts'] as Map);
         }
@@ -1291,7 +1304,6 @@ class AppSharedState extends ChangeNotifier {
   final List localExitedGroupsList = [];
   final Map _latestCloudMsgByCardId = {};
   final Map _groupJoinStateByGroupId = {};
-
   Map get latestCloudMsgByCardId => _latestCloudMsgByCardId;
 
   Map getOrCreateGroupJoinState(String groupId) {
@@ -1469,6 +1481,7 @@ class AppSharedState extends ChangeNotifier {
     pointsBalance = 0;
     monthlyCardDays = 0;
     isMonthlyCardActive = false;
+    hasUnlockedStickerPack = false;
     favoriteGift = '無需求';
     blockedUserIds.clear();
     blacklistedUserIds.clear();
@@ -1750,13 +1763,11 @@ class AppSharedState extends ChangeNotifier {
   bool searchById = true;
   bool recommendToNearby = true;
   final Map _chatMessagesByRoom = {};
-
   final Map hongkongDistrictStats = {
     '香港島': {'count': 45, 'people': 890},
     '九龍': {'count': 60, 'people': 1250},
     '新界': {'count': 30, 'people': 520},
   };
-
   final Map shenzhenDistrictStats = {
     '福田': {'count': 38, 'people': 715},
     '南山': {'count': 55, 'people': 1020},
@@ -1769,7 +1780,6 @@ class AppSharedState extends ChangeNotifier {
     '坪山': {'count': 12, 'people': 160},
     '大鵬': {'count': 8, 'people': 110},
   };
-
   static const Map<String, String> _assetAliasToTitle = {
     '月卡': 'PULSE月卡',
     '搭子月卡': 'PULSE月卡',

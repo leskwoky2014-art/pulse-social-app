@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'app_shared_state.dart';
 
 // -----------------------------------------------------------------------------
 // 聊天輸入面板組件 (chat_input_panel.dart)
@@ -11,6 +12,14 @@ class ChatInputPanel extends StatelessWidget {
   static const Color _brightCyan = Color(0xFF80F6FF);
   static const Color _neonYellow = Color(0xFFFFF01F);
   static const FontWeight _thinWeight = FontWeight.w300;
+  static const List<Color> _sixNeonColors = [
+    Color(0xFFFF2A85), // 螢光桃紅
+    Color(0xFFFF8A00), // 螢光橙
+    Color(0xFFFFF01F), // 螢光黃
+    Color(0xFF00FF85), // 螢光綠
+    Color(0xFF00E5FF), // 螢光青
+    Color(0xFFB84DFF), // 螢光紫
+  ];
 
   final TextEditingController textController;
   final bool isPanelOpen;
@@ -62,8 +71,168 @@ class ChatInputPanel extends StatelessWidget {
     );
   }
 
+  Future<void> _handleStickerTapWithPurchase(
+    BuildContext context,
+    Map<String, dynamic> sticker,
+  ) async {
+    final AppSharedState shared = AppSharedState.instance;
+    if (shared.hasUnlockedStickerPack) {
+      onStickerTap(sticker);
+      return;
+    }
+
+    final asset =
+        shared.findAssetByTitle('廣告卡') ?? shared.findAssetByTitle('ad_card');
+    final int selfCount = (asset?['self'] as int?) ?? 0;
+    final int giftedCount = (asset?['gifted'] as int?) ?? 0;
+    final int totalAdCards = selfCount + giftedCount;
+    final String stickerName = (sticker['name'] ?? '大表情包').toString().trim();
+
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF101622),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: _neonYellow.withValues(alpha: 0.75)),
+        ),
+        title: const Text(
+          '解鎖 12 款大表情包',
+          style: TextStyle(
+            color: _neonYellow,
+            fontSize: 16,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: Text(
+          '發送「$stickerName」需解鎖大表情包功能，是否支付 1 張廣告卡購買？\n（目前可用廣告卡：$totalAdCards 張）',
+          style: const TextStyle(
+            color: Colors.white70,
+            fontSize: 13,
+            height: 1.5,
+            fontWeight: _thinWeight,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text(
+              '取消',
+              style: TextStyle(color: Colors.white54, fontWeight: _thinWeight),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF13384C),
+              side: const BorderSide(color: _neonCyan),
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(
+              '付 1 張廣告卡購買',
+              style: TextStyle(color: _brightCyan, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !context.mounted) return;
+
+    final bool unlocked = await shared.unlockStickerPackWithAdCard();
+    if (!context.mounted) return;
+
+    if (!unlocked) {
+      shared.showTechBanner(
+        '廣告卡不足 1 張',
+        accentColor: const Color(0xFFFF4B72),
+      );
+      return;
+    }
+
+    shared.showTechBanner(
+      '已解鎖大表情包',
+      accentColor: _neonCyan,
+    );
+    onStickerTap(sticker);
+  }
+
+  Widget _buildStickerGridItem(
+    BuildContext context,
+    int index,
+    bool isUnlocked,
+  ) {
+    final rawSticker = customStickers[index];
+    final Map<String, dynamic> sticker = rawSticker is Map
+        ? Map<String, dynamic>.from(rawSticker)
+        : <String, dynamic>{'name': rawSticker.toString()};
+    final String imgPath = (sticker['image'] ?? '').toString().trim();
+    final String name = (sticker['name'] ?? '').toString().trim();
+    final String emojiFallback =
+        (sticker['emoji'] ?? '✨').toString().trim();
+
+    return GestureDetector(
+      onTap: () => _handleStickerTapWithPurchase(context, sticker),
+      child: Container(
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: Colors.black26,
+          borderRadius: BorderRadius.circular(10),
+          border: isUnlocked
+              ? null
+              : Border.all(
+                  color: _neonYellow.withValues(alpha: 0.65),
+                  width: 1.3,
+                ),
+        ),
+        child: CustomPaint(
+          foregroundPainter: isUnlocked
+              ? _SixColorNeonBorderPainter(
+                  colors: _sixNeonColors,
+                  radius: 10,
+                  strokeWidth: 1.5,
+                )
+              : null,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Expanded(
+                child: imgPath.isNotEmpty
+                    ? Image.asset(
+                        imgPath,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                        errorBuilder: (_, __, ___) => Text(
+                          emojiFallback,
+                          style: const TextStyle(fontSize: 26),
+                        ),
+                      )
+                    : Text(
+                        emojiFallback,
+                        style: const TextStyle(fontSize: 26),
+                      ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: isUnlocked ? _brightCyan : Colors.white70,
+                  fontSize: 11,
+                  fontWeight: _thinWeight,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final bool isStickerUnlocked = AppSharedState.instance.hasUnlockedStickerPack;
+
     return Container(
       decoration: const BoxDecoration(
         color: Color(0xFF1E1E26),
@@ -259,59 +428,8 @@ class ChatInputPanel extends StatelessWidget {
                   mainAxisSpacing: 10,
                   childAspectRatio: 0.92,
                 ),
-                itemBuilder: (context, index) {
-                  final rawSticker = customStickers[index];
-                  final Map<String, dynamic> sticker = rawSticker is Map
-                      ? Map<String, dynamic>.from(rawSticker)
-                      : <String, dynamic>{'name': rawSticker.toString()};
-                  final String imgPath = (sticker['image'] ?? '').toString().trim();
-                  final String name = (sticker['name'] ?? '').toString().trim();
-                  final String emojiFallback =
-                      (sticker['emoji'] ?? '✨').toString().trim();
-                  return GestureDetector(
-                    onTap: () => onStickerTap(sticker),
-                    child: Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: Colors.black26,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: Colors.white12),
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Expanded(
-                            child: imgPath.isNotEmpty
-                                ? Image.asset(
-                                    imgPath,
-                                    fit: BoxFit.contain,
-                                    gaplessPlayback: true,
-                                    errorBuilder: (_, __, ___) => Text(
-                                      emojiFallback,
-                                      style: const TextStyle(fontSize: 26),
-                                    ),
-                                  )
-                                : Text(
-                                    emojiFallback,
-                                    style: const TextStyle(fontSize: 26),
-                                  ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 11,
-                              fontWeight: _thinWeight,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
+                itemBuilder: (context, index) =>
+                    _buildStickerGridItem(context, index, isStickerUnlocked),
               ),
             ),
           // ---------------- Emoji 表情面板 ----------------
@@ -394,6 +512,42 @@ class ChatInputPanel extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+class _SixColorNeonBorderPainter extends CustomPainter {
+  final List<Color> colors;
+  final double radius;
+  final double strokeWidth;
+
+  const _SixColorNeonBorderPainter({
+    required this.colors,
+    required this.radius,
+    required this.strokeWidth,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (colors.isEmpty) return;
+    final rect = Offset.zero & size;
+    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..shader = SweepGradient(
+        colors: [
+          for (final c in colors) c.withValues(alpha: 0.72),
+          colors.first.withValues(alpha: 0.72),
+        ],
+      ).createShader(rect);
+    canvas.drawRRect(rrect, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SixColorNeonBorderPainter oldDelegate) {
+    return oldDelegate.radius != radius ||
+        oldDelegate.strokeWidth != strokeWidth ||
+        oldDelegate.colors != colors;
   }
 }
 
