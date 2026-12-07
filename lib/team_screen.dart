@@ -23,13 +23,10 @@ class _TeamScreenState extends State<TeamScreen>
   static const Color _neonCyan = Color(0xFF00E5FF);
   static const Color _goldColor = Color(0xFFFFD200);
   static const FontWeight _thinWeight = FontWeight.w300;
-
   final AppSharedState _shared = AppSharedState.instance;
   final SupabaseClient _supabase = Supabase.instance.client;
-
   String get currentUserId => _shared.resolveActiveUserIdentity().trim();
   bool get _isLoggedIn => _shared.isAuthenticated && currentUserId.isNotEmpty;
-
   List _cloudGroups = [];
   bool _isLoadingGroups = false;
   String selectedCity = '香港';
@@ -38,7 +35,6 @@ class _TeamScreenState extends State<TeamScreen>
   String selectedDistrict = '香港島';
   String selectedDateFilter = '全部';
   late final AnimationController _mapStreamController;
-
   int get _maxActiveHostedLimit =>
       _shared.isMonthlyCardActive ? _vipMaxActiveHosted : _freeMaxActiveHosted;
 
@@ -64,25 +60,25 @@ class _TeamScreenState extends State<TeamScreen>
   final mainCategories = const [
     {
       'title': '美食旅行',
-      'subtitle': 'TASTE & TRAVEL',
+      'subtitle': 'FOOD & TRIP',
       'stats': '全區聯動',
       'image': 'assets/images/food_travel.jpg',
     },
     {
       'title': '運動修練',
-      'subtitle': 'SPORT & TRAINING',
+      'subtitle': 'SPORTS',
       'stats': '全區聯動',
       'image': 'assets/images/sport_training.jpg',
     },
     {
       'title': '休閒娛樂',
-      'subtitle': 'GOOD EVENTS',
+      'subtitle': 'LEISURE',
       'stats': '全區聯動',
       'image': 'assets/images/relax_fun.jpg',
     },
     {
       'title': '派對節慶',
-      'subtitle': 'XMAS FESTIVAL',
+      'subtitle': 'PARTY',
       'stats': '全區聯動',
       'image': 'assets/images/parties_festival.jpg',
     },
@@ -1117,6 +1113,7 @@ class _FuturisticTechButton extends StatefulWidget {
   final Future<void> Function()? onBeforeConfirm;
   final VoidCallback onConfirmed;
   final Widget child;
+
   const _FuturisticTechButton({
     required this.height,
     required this.isPrimary,
@@ -1125,6 +1122,7 @@ class _FuturisticTechButton extends StatefulWidget {
     required this.onConfirmed,
     required this.child,
   });
+
   @override
   State<_FuturisticTechButton> createState() => _FuturisticTechButtonState();
 }
@@ -1185,6 +1183,7 @@ class _FuturisticTechButtonState extends State<_FuturisticTechButton>
     final List<Color> bgColors = widget.isPrimary
         ? const [Color(0xFF102A38), Color(0xFF0B1924)]
         : const [Color(0xFF1D1E26), Color(0xFF14151B)];
+
     return GestureDetector(
       onTap: _handleTap,
       child: SizedBox(
@@ -1280,6 +1279,7 @@ class _CategoryGlowCard extends StatefulWidget {
   final bool isSelected;
   final bool hasRightMargin;
   final VoidCallback onTap;
+
   const _CategoryGlowCard({
     required this.title,
     required this.subtitle,
@@ -1289,6 +1289,7 @@ class _CategoryGlowCard extends StatefulWidget {
     required this.hasRightMargin,
     required this.onTap,
   });
+
   @override
   State<_CategoryGlowCard> createState() => _CategoryGlowCardState();
 }
@@ -1297,6 +1298,7 @@ class _CategoryGlowCardState extends State<_CategoryGlowCard>
     with SingleTickerProviderStateMixin {
   late AnimationController _flickerController;
   late Animation _flickerOpacity;
+
   @override
   void initState() {
     super.initState();
@@ -1411,7 +1413,7 @@ class _CategoryGlowCardState extends State<_CategoryGlowCard>
                                   : Colors.white60,
                               fontSize: 7.5,
                               fontWeight: _TeamScreenState._thinWeight,
-                              letterSpacing: 1.5,
+                              letterSpacing: 0.8,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -1422,10 +1424,12 @@ class _CategoryGlowCardState extends State<_CategoryGlowCard>
                             widget.title,
                             style: const TextStyle(
                               color: Colors.white,
-                              fontSize: 17,
+                              fontSize: 13.5,
                               fontWeight: _TeamScreenState._thinWeight,
-                              letterSpacing: 1.5,
+                              letterSpacing: 0.8,
                             ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.center,
                           ),
                           const SizedBox(height: 4),
@@ -1437,6 +1441,8 @@ class _CategoryGlowCardState extends State<_CategoryGlowCard>
                               fontWeight: _TeamScreenState._thinWeight,
                               letterSpacing: 0.5,
                             ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.center,
                           ),
                         ],
@@ -1458,12 +1464,14 @@ class _SubCategoryFlickerIcon extends StatefulWidget {
   final String iconPath;
   final bool isSelected;
   final VoidCallback onTap;
+
   const _SubCategoryFlickerIcon({
     required this.title,
     required this.iconPath,
     required this.isSelected,
     required this.onTap,
   });
+
   @override
   State<_SubCategoryFlickerIcon> createState() =>
       _SubCategoryFlickerIconState();
@@ -1473,6 +1481,7 @@ class _SubCategoryFlickerIconState extends State<_SubCategoryFlickerIcon>
     with SingleTickerProviderStateMixin {
   late AnimationController _borderFlickerController;
   late Animation _borderFlash;
+
   @override
   void initState() {
     super.initState();
@@ -1591,6 +1600,7 @@ class _DistrictRippleLabel extends StatefulWidget {
   final double districtNameSize;
   final double districtInfoSize;
   final VoidCallback onTap;
+
   const _DistrictRippleLabel({
     required this.districtName,
     required this.statsText,
@@ -1599,6 +1609,7 @@ class _DistrictRippleLabel extends StatefulWidget {
     required this.districtInfoSize,
     required this.onTap,
   });
+
   @override
   State<_DistrictRippleLabel> createState() => _DistrictRippleLabelState();
 }

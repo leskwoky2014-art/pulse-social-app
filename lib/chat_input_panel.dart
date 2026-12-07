@@ -181,13 +181,16 @@ class ChatInputPanel extends StatelessWidget {
                         ),
                       ),
                       Expanded(
-                        child: _buildPanelItem(
-                          context,
-                          Icons.location_on,
-                          '定位',
-                          iconColor: _neonCyan,
-                          bgColor: const Color(0xFF102433),
-                          onTap: () => onFeatureItemTap('定位'),
+                        child: Opacity(
+                          opacity: 0.4,
+                          child: _buildPanelItem(
+                            context,
+                            Icons.location_on,
+                            '定位',
+                            iconColor: _neonCyan,
+                            bgColor: const Color(0xFF102433),
+                            onTap: () => onFeatureItemTap('定位'),
+                          ),
                         ),
                       ),
                       Expanded(
@@ -242,10 +245,10 @@ class ChatInputPanel extends StatelessWidget {
                 ],
               ),
             ),
-          // ---------------- 自訂趣味貼圖面板 ----------------
+          // ---------------- 互動表情包面板（12 格） ----------------
           if (isStickerPanelOpen)
             Container(
-              height: 180,
+              height: 220,
               padding: const EdgeInsets.all(12),
               color: const Color(0xFF16161D),
               child: GridView.builder(
@@ -254,13 +257,21 @@ class ChatInputPanel extends StatelessWidget {
                   crossAxisCount: 4,
                   crossAxisSpacing: 10,
                   mainAxisSpacing: 10,
-                  childAspectRatio: 1.25,
+                  childAspectRatio: 0.92,
                 ),
                 itemBuilder: (context, index) {
-                  final sticker = customStickers[index] as Map;
+                  final rawSticker = customStickers[index];
+                  final Map<String, dynamic> sticker = rawSticker is Map
+                      ? Map<String, dynamic>.from(rawSticker)
+                      : <String, dynamic>{'name': rawSticker.toString()};
+                  final String imgPath = (sticker['image'] ?? '').toString().trim();
+                  final String name = (sticker['name'] ?? '').toString().trim();
+                  final String emojiFallback =
+                      (sticker['emoji'] ?? '✨').toString().trim();
                   return GestureDetector(
                     onTap: () => onStickerTap(sticker),
                     child: Container(
+                      padding: const EdgeInsets.all(6),
                       decoration: BoxDecoration(
                         color: Colors.black26,
                         borderRadius: BorderRadius.circular(10),
@@ -269,13 +280,27 @@ class ChatInputPanel extends StatelessWidget {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Text(
-                            sticker['emoji'].toString(),
-                            style: const TextStyle(fontSize: 26),
+                          Expanded(
+                            child: imgPath.isNotEmpty
+                                ? Image.asset(
+                                    imgPath,
+                                    fit: BoxFit.contain,
+                                    gaplessPlayback: true,
+                                    errorBuilder: (_, __, ___) => Text(
+                                      emojiFallback,
+                                      style: const TextStyle(fontSize: 26),
+                                    ),
+                                  )
+                                : Text(
+                                    emojiFallback,
+                                    style: const TextStyle(fontSize: 26),
+                                  ),
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            sticker['name'].toString(),
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: Colors.white70,
                               fontSize: 11,
@@ -390,7 +415,6 @@ class _TechSchulteGridDialogState extends State<_TechSchulteGridDialog>
   static const Color _neonYellow = Color(0xFFFFF01F);
   static const Color _neonRed = Color(0xFFFF4B72);
   static const int _targetMax = 50;
-
   final Random _rng = Random();
   late List<int> _gridNumbers;
   int _nextTarget = 1;
@@ -398,7 +422,6 @@ class _TechSchulteGridDialogState extends State<_TechSchulteGridDialog>
   bool _isFinished = false;
   int _elapsedMs = 0;
   int? _wrongIndex;
-
   Timer? _ticker;
   Timer? _wrongFlashTimer;
   Timer? _glowBannerTimer;
@@ -513,7 +536,6 @@ class _TechSchulteGridDialogState extends State<_TechSchulteGridDialog>
     final String secStr = _formatSeconds(_elapsedMs);
     final String stageText = _nextTarget <= 25 ? '第一輪 1–25' : '第二輪 26–50';
     final String nextDisplay = _isFinished ? '完成' : '$_nextTarget';
-
     return Dialog(
       backgroundColor: const Color(0xFF0A101D),
       insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),

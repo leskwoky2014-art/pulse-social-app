@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_shared_state.dart';
 
 class WalletScreen extends StatefulWidget {
@@ -19,12 +21,15 @@ class _WalletScreenState extends State<WalletScreen>
   static const Color _cardDark = Color(0xFF0E1826);
   static const FontWeight _thinWeight = FontWeight.w300;
   static const int _maxBannerLineChars = 13;
+
   final AppSharedState _shared = AppSharedState.instance;
   final InAppPurchase _iap = InAppPurchase.instance;
+
   bool _isProcessingPurchase = false;
   bool _storeAvailable = false;
   Map<String, ProductDetails> _productMap = {};
   StreamSubscription<List<PurchaseDetails>>? _purchaseSub;
+
   late final AnimationController _bannerEnterController;
   late final AnimationController _bannerShimmerController;
   late final AnimationController _bannerExitController;
@@ -35,7 +40,7 @@ class _WalletScreenState extends State<WalletScreen>
   bool _bannerVisible = false;
   bool _bannerExiting = false;
 
-final List _rechargeTiers = const [
+  final List _rechargeTiers = const [
     {'price': 8, 'points': 8, 'productId': 'app.mysocial.points_8'},
     {'price': 38, 'points': 38, 'productId': 'app.mysocial.points_38'},
     {'price': 78, 'points': 78, 'productId': 'app.mysocial.points_78'},
@@ -44,12 +49,12 @@ final List _rechargeTiers = const [
     {'price': 788, 'points': 788, 'productId': 'app.mysocial.points_788'},
   ];
 
-final List _localTransactions = [];
+  final List _localTransactions = [];
 
   @override
   void initState() {
     super.initState();
-    _shared.pointsBalance = 0;
+    _shared.addListener(_onSharedStateChanged);
     _bannerEnterController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 480),
@@ -64,6 +69,12 @@ final List _localTransactions = [];
     );
     _initStoreAndListen();
     _refreshFromSupabase();
+  }
+
+  void _onSharedStateChanged() {
+    if (!_isDisposed && mounted) {
+      setState(() {});
+    }
   }
 
   Future<void> _initStoreAndListen() async {
@@ -142,6 +153,7 @@ final List _localTransactions = [];
   @override
   void dispose() {
     _isDisposed = true;
+    _shared.removeListener(_onSharedStateChanged);
     _purchaseSub?.cancel();
     _bannerHoldTimer?.cancel();
     _bannerEnterController.dispose();
@@ -200,10 +212,54 @@ final List _localTransactions = [];
 
   Future<void> _refreshFromSupabase() async {
     final String uid = _shared.resolveActiveUserIdentity();
-    if (uid.isNotEmpty) {
-      await _shared.initOrSyncWithSupabase(uid);
-      if (!_isDisposed && mounted) setState(() {});
+    if (uid.isEmpty) return;
+
+    try {
+      // 進入錢包時，自動掃描收到的禮物訊息結算入庫
+      final List incomingGifts = await Supabase.instance.client
+          .from('chat_messages')
+          .select('id, gift_name')
+          .or('recipient_id.eq.$uid,recipient_id.eq.${_shared.currentUserName}')
+          .eq('msg_type', 'gift');
+
+      if (incomingGifts.isNotEmpty) {
+        final prefs = await SharedPreferences.getInstance();
+        final List<String> claimedGiftMsgIds =
+            prefs.getStringList('claimed_gift_msg_ids_$uid') ?? [];
+
+        int newlyClaimedCount = 0;
+
+        for (final g in incomingGifts) {
+          if (g is! Map) continue;
+          final String mid = (g['id'] ?? '').toString().trim();
+          final String giftName = (g['gift_name'] ?? '').toString().trim();
+
+          if (mid.isNotEmpty && !claimedGiftMsgIds.contains(mid)) {
+            claimedGiftMsgIds.add(mid);
+            if (giftName.isNotEmpty) {
+              final asset = _shared.findAssetByTitle(giftName);
+              if (asset != null) {
+                asset['gifted'] = ((asset['gifted'] as int?) ?? 0) + 1;
+                newlyClaimedCount++;
+              }
+            }
+          }
+        }
+
+        if (newlyClaimedCount > 0) {
+          await prefs.setStringList(
+              'claimed_gift_msg_ids_$uid', claimedGiftMsgIds);
+          await _shared.syncGiftCountsToSupabase();
+          _showFlyBanner('已自動入庫 $newlyClaimedCount 件受贈禮物',
+              accentColor: _neonYellow);
+        }
+      }
+    } catch (e) {
+      debugPrint('ℹ️ 錢包自動收禮結算略過: $e');
     }
+
+    await _shared.initOrSyncWithSupabase(uid);
+    if (!_isDisposed && mounted) setState(() {});
   }
 
   String _formatNowTime() {
@@ -232,30 +288,28 @@ final List _localTransactions = [];
   }
 
   Future<void> _activateMonthlyCardFromWallet() async {
-    final bool consumed = _shared.consumeCardForSelfUse('搭子月卡', quantity: 1);
-    if (!consumed) {
+    final bool activated =
+        await _shared.activateMonthlyCardDirectly(addDays: 30);
+    if (!activated) {
       _showFlyBanner(
         '倉庫無可用月卡',
         accentColor: const Color(0xFFFF4B2B),
       );
       return;
     }
-    final int nextDays = _shared.monthlyCardDays + 30;
-    setState(() {
-      _shared.monthlyCardDays = nextDays;
-      _shared.isMonthlyCardActive = true;
-      _appendTransaction(
-        title: '啟用 1 張搭子月卡 (+30天)',
-        amount: '-1卡',
-        isIncome: false,
-      );
-    });
+    if (!_isDisposed && mounted) {
+      setState(() {
+        _appendTransaction(
+          title: '啟用 1 張PULSE月卡 (+30天)',
+          amount: '-1卡',
+          isIncome: false,
+        );
+      });
+    }
     _showFlyBanner(
       '已啟用月卡+30天',
       accentColor: _neonYellow,
     );
-    await _shared.syncGiftCountsToSupabase();
-    if (!_isDisposed && mounted) setState(() {});
   }
 
   Widget _buildAssetImage(
@@ -463,6 +517,13 @@ final List _localTransactions = [];
             letterSpacing: 1.2,
           ),
         ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded, color: _neonBlue, size: 20),
+            onPressed: _refreshFromSupabase,
+            tooltip: '重新同步雲端庫存',
+          ),
+        ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
           child: Container(height: 1, color: _neonBlue.withValues(alpha: 0.28)),
@@ -649,7 +710,7 @@ final List _localTransactions = [];
                       ),
                       SizedBox(height: 4),
                       Text(
-                        '點「+」直接消耗點數兌換；點卡片查看自充與受贈明細',
+                        '點「+」兌換自充庫存；點卡片查看自充與受贈明細（受贈不可轉贈）',
                         style: TextStyle(
                           color: Colors.white54,
                           fontSize: 11,
@@ -773,12 +834,15 @@ final List _localTransactions = [];
                                           ),
                                         ],
                                         const SizedBox(width: 10),
-                                        Text(
-                                          '庫存: 自充$selfCount + 受贈$giftedCount = $totalCount',
-                                          style: const TextStyle(
-                                            color: Colors.white60,
-                                            fontSize: 10.5,
-                                            fontWeight: _thinWeight,
+                                        Flexible(
+                                          child: Text(
+                                            '自充$selfCount · 受贈$giftedCount (共$totalCount)',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white60,
+                                              fontSize: 10.5,
+                                              fontWeight: _thinWeight,
+                                            ),
                                           ),
                                         ),
                                       ],
@@ -1072,7 +1136,7 @@ final List _localTransactions = [];
     final int self = (asset['self'] as int?) ?? 0;
     final int gifted = (asset['gifted'] as int?) ?? 0;
     final String title = asset['title'].toString();
-    final bool isMonthlyCard = title == '搭子月卡';
+    final bool isMonthlyCard = title == 'PULSE月卡';
     final bool canActivate = isMonthlyCard && (self + gifted > 0);
     showDialog(
       context: context,
@@ -1135,7 +1199,7 @@ final List _localTransactions = [];
               ),
               const SizedBox(height: 4),
               Text(
-                '• 他人贈送數量：$gifted 張 (僅限自己使用)',
+                '• 他人贈送數量：$gifted 張 (僅限自己使用，不可轉贈)',
                 style: const TextStyle(
                   color: _neonYellow,
                   fontSize: 13,
@@ -1233,7 +1297,6 @@ class _WalletTechStreamLinesPainter extends CustomPainter {
       canvas.drawLine(Offset(headX, y), Offset(tailX, y), paint);
     }
   }
-
   @override
   bool shouldRepaint(covariant _WalletTechStreamLinesPainter oldDelegate) {
     return oldDelegate.progress != progress ||

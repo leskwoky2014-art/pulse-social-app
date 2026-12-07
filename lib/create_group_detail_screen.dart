@@ -117,14 +117,9 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
     final String? hit = _findSensitiveWordInInputs();
     if (hit == null) return true;
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '組局內容包含違規或敏感詞彙「$hit」，請修改後再繼續',
-            style: const TextStyle(fontWeight: _thinWeight),
-          ),
-          backgroundColor: Colors.redAccent,
-        ),
+      _shared.showTechBanner(
+        '含敏感詞「$hit」',
+        accentColor: const Color(0xFFFF4B72),
       );
     }
     return false;
@@ -158,15 +153,9 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
     );
     if (picked != null && mounted) {
       if (picked.hour >= 0 && picked.hour < 6) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              '組局開始時間請選擇 06:00 ~ 23:30，深夜凌晨時段不開放',
-              style: TextStyle(fontWeight: _thinWeight),
-            ),
-            backgroundColor: Color(0xFFFF4B2B),
-            duration: Duration(seconds: 2),
-          ),
+        _shared.showTechBanner(
+          '限06:00~23:30',
+          accentColor: const Color(0xFFFF4B2B),
         );
         setState(() {
           _startTimeController.text = '20:00';
@@ -187,7 +176,6 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
     String coverName = _pickedCoverName;
     XFile? video = _pickedVideoFile;
     String videoName = _pickedVideoName;
-
     if (mode == 0 && cover == null) {
       try {
         final XFile? file = await _picker.pickImage(
@@ -215,7 +203,6 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
         videoName = file.name.isNotEmpty ? file.name : '介紹短片';
       } catch (_) {}
     }
-
     if (!mounted) return;
     final String titleText = _groupNameController.text.trim().isEmpty
         ? '精彩組局'
@@ -223,7 +210,6 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
     final String venueText = _venueNameController.text.trim().isEmpty
         ? '${widget.selectedCity} ${widget.selectedDistrict}'
         : _venueNameController.text.trim();
-
     final dynamic rawResult = await Navigator.push(
       context,
       MaterialPageRoute(
@@ -243,7 +229,6 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
         ),
       ),
     );
-
     if (rawResult is GroupMediaEditorResult && mounted) {
       final Uint8List? nextCoverBytes = rawResult.coverBytes ??
           (kIsWeb && rawResult.coverFile != null
@@ -290,7 +275,6 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
     }
     final String storagePath =
         '$folder/${DateTime.now().microsecondsSinceEpoch}.$ext';
-
     if (kIsWeb) {
       final Uint8List bytes = await file.readAsBytes();
       if (bytes.isEmpty) return '';
@@ -426,7 +410,6 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
     return payload;
   }
 
-  // 開群後立刻在本地群組狀態與房間訊息中寫入「歡迎加入群組」，讓聊天大廳與群組列表立即出現
   void _registerCreatedGroupLocally({
     required String groupId,
     required Map<String, dynamic> groupPayload,
@@ -481,11 +464,9 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
     if (endTimeRaw.isNotEmpty &&
         !RegExp(r'^\d{1,2}:\d{2}$').hasMatch(endTimeRaw)) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('結束時間格式請填寫 HH:mm（例如 23:00）或留空'),
-            backgroundColor: Color(0xFFFF4B2B),
-          ),
+        _shared.showTechBanner(
+          '時間格式HH:mm',
+          accentColor: const Color(0xFFFF4B2B),
         );
       }
       return;
@@ -565,30 +546,22 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
       );
       debugPrint('✅ 已寫入 Supabase groups 表: $groupId');
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '已成功發布並存入雲端：$displayGroupName！',
-            style: const TextStyle(fontWeight: _thinWeight),
-          ),
-          backgroundColor: const Color(0xFF0E3A4A),
-        ),
-      );
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (context) => const MainNavigationScreen()),
         (route) => false,
       );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _shared.showTechBanner(
+          '已發布組局',
+          accentColor: _neonCyan,
+        );
+      });
     } catch (e) {
       debugPrint('❌ 發布組局寫入失敗: $e');
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '發布失敗，請稍後再試：$e',
-            style: const TextStyle(fontWeight: _thinWeight),
-          ),
-          backgroundColor: Colors.redAccent,
-        ),
+      _shared.showTechBanner(
+        '發布失敗',
+        accentColor: const Color(0xFFFF4B72),
       );
     } finally {
       if (mounted) {
@@ -986,7 +959,6 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
         : _startTimeController.text.trim();
     final bool hasCover = _pickedCoverFile != null;
     final bool hasVideo = _pickedVideoFile != null;
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1658,7 +1630,6 @@ class _TechActionButtonState extends State<_TechActionButton>
     final List<Color> bgColors = widget.isPrimary
         ? const [Color(0xFF102A38), Color(0xFF0B1924)]
         : const [Color(0xFF161B26), Color(0xFF0E121B)];
-
     return GestureDetector(
       onTap: _handleTap,
       child: SizedBox(

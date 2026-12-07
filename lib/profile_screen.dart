@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -27,19 +29,33 @@ class _MyProfileScreenState extends State<MyProfileScreen>
   static const Color _neonBlue = Color(0xFF00E5FF);
   static const Color _neonYellow = Color(0xFFFFF01F);
   static const FontWeight _thinWeight = FontWeight.w300;
+  static const int _maxBannerLineChars = 13;
+
   final AppSharedState _shared = AppSharedState.instance;
   final SupabaseClient _supabase = Supabase.instance.client;
+
   String get _currentUserId => _shared.resolveActiveUserIdentity().trim();
   bool get _isLoggedIn => _shared.isAuthenticated && _currentUserId.isNotEmpty;
   String _lastLoadedUserId = '';
   bool _isDisposed = false;
+
   late TabController _tabController;
+  late final AnimationController _bannerEnterController;
+  late final AnimationController _bannerShimmerController;
+  late final AnimationController _bannerExitController;
+  Timer? _bannerHoldTimer;
+  String _bannerMessage = '';
+  Color _bannerAccentColor = _neonBlue;
+  bool _bannerVisible = false;
+  bool _bannerExiting = false;
+
   bool _isRefreshingGroups = false;
   bool _isRefreshingRelations = false;
   bool _isRefreshingTabsData = false;
   bool _isActivatingMonthlyCard = false;
   bool _isDeletingAccount = false;
   DateTime? _lastMonthlyCardSyncTime;
+
   String _nickname = '遊客';
   String _gender = '男';
   String _city = '香港';
@@ -51,24 +67,29 @@ class _MyProfileScreenState extends State<MyProfileScreen>
   String _birthDateText = '--/--';
   String _zodiacText = '--';
   String _chineseZodiacText = '--';
+
   int _followingCount = 0;
   int _friendsCount = 0;
   int _followersCount = 0;
   int _myHostedGroupTotal = 0;
   int _myJoinedGroupTotal = 0;
+
   List _recentEventsList = [];
   List _ownPostsList = [];
   List _activityVideosList = [];
   List _bookmarkedVideosList = [];
   List _likedPostsList = [];
+
   String _recentEventTitle = '';
   String _recentEventTime = '';
   String _recentEventVenue = '';
   final String _recentEventHostImage = '';
   final String _recentEventPromoTitle = '現場短片與活動介紹';
   final String _recentEventSubIcon = 'assets/images/party/chill_bar.png';
+
   late AnimationController _mbtiFlowController;
   static const int _maxInterestTags = 8;
+
   static const Map _tagIconMap = {
     '燒烤派對': 'assets/images/food/bbq_grill.png',
     '漢堡披薩': 'assets/images/food/burger_and_pizza.png',
@@ -150,6 +171,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     '單身派對': 'assets/images/festival/singles_party.png',
     '品酒雅集': 'assets/images/festival/wine_tasting.png',
   };
+
   final List _groupedInterestCategories = [
     {
       'category': '美食旅行',
@@ -376,6 +398,224 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     }
   }
 
+  String _clampBannerText13(String raw) {
+    final String clean = raw.trim().replaceAll('\n', ' ');
+    if (clean.length <= _maxBannerLineChars) return clean;
+    return clean.substring(0, _maxBannerLineChars);
+  }
+
+  Future<void> _safeBannerForward(AnimationController controller) async {
+    if (_isDisposed || !mounted) return;
+    try {
+      await controller.forward(from: 0.0);
+    } catch (_) {}
+  }
+
+  Future<void> _showProfileFlyBanner(
+    String message, {
+    Color accentColor = _neonYellow,
+    Duration holdDuration = const Duration(seconds: 2),
+  }) async {
+    final String clean = _clampBannerText13(message);
+    if (clean.isEmpty || _isDisposed || !mounted) return;
+    _bannerHoldTimer?.cancel();
+    _bannerEnterController.stop();
+    _bannerShimmerController.stop();
+    _bannerExitController.stop();
+    setState(() {
+      _bannerMessage = clean;
+      _bannerAccentColor = accentColor;
+      _bannerVisible = true;
+      _bannerExiting = false;
+    });
+    _bannerExitController.value = 0.0;
+    _bannerShimmerController.value = 0.0;
+    await _safeBannerForward(_bannerEnterController);
+    if (_isDisposed || !mounted || !_bannerVisible) return;
+    _safeBannerForward(_bannerShimmerController);
+    _bannerHoldTimer = Timer(holdDuration, () async {
+      if (_isDisposed || !mounted || !_bannerVisible) return;
+      setState(() => _bannerExiting = true);
+      await _safeBannerForward(_bannerExitController);
+      if (!_isDisposed && mounted) {
+        setState(() {
+          _bannerVisible = false;
+          _bannerExiting = false;
+        });
+      }
+    });
+  }
+
+  Widget _buildProfileTechFlyBannerLayer() {
+    if (!_bannerVisible) return const SizedBox.shrink();
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: AnimatedBuilder(
+          animation: Listenable.merge([
+            _bannerEnterController,
+            _bannerShimmerController,
+            _bannerExitController,
+          ]),
+          builder: (context, _) {
+            final double screenW = MediaQuery.of(context).size.width;
+            final double enterP = _bannerEnterController.value;
+            final double exitP = _bannerExitController.value;
+            final double shimmerP = _bannerShimmerController.value;
+            double plateX = 0.0;
+            double textX = 0.0;
+            double plateOpacity = 1.0;
+            double textOpacity = 1.0;
+            if (!_bannerExiting) {
+              final double plateT = const Interval(
+                0.0,
+                0.85,
+                curve: Curves.easeOutCubic,
+              ).transform(enterP);
+              final double textT = const Interval(
+                0.20,
+                1.0,
+                curve: Curves.easeOutCubic,
+              ).transform(enterP);
+              plateX = screenW * (1.0 - plateT);
+              textX = screenW * (1.0 - textT);
+              plateOpacity = (enterP * 2.5).clamp(0.0, 1.0);
+              textOpacity = (textT * 2.0).clamp(0.0, 1.0);
+            } else {
+              final double textOutT = const Interval(
+                0.0,
+                0.75,
+                curve: Curves.easeInCubic,
+              ).transform(exitP);
+              final double plateOutT = const Interval(
+                0.25,
+                1.0,
+                curve: Curves.easeInCubic,
+              ).transform(exitP);
+              textX = -screenW * textOutT * 1.15;
+              plateX = -screenW * plateOutT * 1.15;
+              textOpacity = (1.0 - textOutT * 1.25).clamp(0.0, 1.0);
+              plateOpacity = (1.0 - plateOutT * 1.15).clamp(0.0, 1.0);
+            }
+            return Center(
+              child: SizedBox(
+                width: double.infinity,
+                height: 96,
+                child: Stack(
+                  alignment: Alignment.center,
+                  clipBehavior: Clip.none,
+                  children: [
+                    Positioned.fill(
+                      child: CustomPaint(
+                        painter: _ProfileTechStreamLinesPainter(
+                          progress:
+                              !_bannerExiting ? enterP : (0.5 + exitP * 0.5),
+                          isLeaving: _bannerExiting,
+                          accentColor: _bannerAccentColor,
+                        ),
+                      ),
+                    ),
+                    Transform.translate(
+                      offset: Offset(plateX, 0),
+                      child: Opacity(
+                        opacity: plateOpacity,
+                        child: Container(
+                          width: double.infinity,
+                          height: 64,
+                          margin: const EdgeInsets.symmetric(horizontal: 16),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.centerLeft,
+                              end: Alignment.centerRight,
+                              colors: [
+                                Colors.transparent,
+                                const Color(0xFF172C46).withValues(alpha: 0.58),
+                                const Color(0xFF223E60).withValues(alpha: 0.68),
+                                const Color(0xFF172C46).withValues(alpha: 0.58),
+                                Colors.transparent,
+                              ],
+                              stops: const [0.0, 0.15, 0.5, 0.85, 1.0],
+                            ),
+                            border: Border(
+                              top: BorderSide(
+                                color: _bannerAccentColor
+                                    .withValues(alpha: 0.88),
+                                width: 1.2,
+                              ),
+                              bottom: BorderSide(
+                                color: _bannerAccentColor
+                                    .withValues(alpha: 0.88),
+                                width: 1.2,
+                              ),
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: _bannerAccentColor
+                                    .withValues(alpha: 0.25),
+                                blurRadius: 18,
+                                spreadRadius: 1,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Transform.translate(
+                      offset: Offset(textX, 0),
+                      child: Opacity(
+                        opacity: textOpacity,
+                        child: ShaderMask(
+                          shaderCallback: (bounds) {
+                            final double sweep = shimmerP * 2.6 - 0.8;
+                            return LinearGradient(
+                              begin: Alignment(sweep - 0.5, 0),
+                              end: Alignment(sweep + 0.5, 0),
+                              colors: const [
+                                Colors.white,
+                                Colors.white,
+                                Color(0xFFFFF07A),
+                                Colors.white,
+                                Colors.white,
+                              ],
+                              stops: const [0.0, 0.35, 0.5, 0.65, 1.0],
+                            ).createShader(bounds);
+                          },
+                          blendMode: BlendMode.srcIn,
+                          child: Padding(
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 20),
+                            child: Text(
+                              _bannerMessage,
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.clip,
+                              style: TextStyle(
+                                fontSize: 21.5,
+                                fontWeight: FontWeight.w400,
+                                letterSpacing: 1.0,
+                                shadows: [
+                                  Shadow(
+                                    color: _bannerAccentColor
+                                        .withValues(alpha: 0.85),
+                                    blurRadius: 12,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -389,6 +629,18 @@ class _MyProfileScreenState extends State<MyProfileScreen>
         _loadMyGroupsFromSupabase();
       }
     });
+    _bannerEnterController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 480),
+    );
+    _bannerShimmerController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    );
+    _bannerExitController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    );
     _shared.addListener(_onSharedChanged);
     _mbtiFlowController = AnimationController(
       vsync: this,
@@ -448,6 +700,10 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     _isDisposed = true;
     WidgetsBinding.instance.removeObserver(this);
     _shared.removeListener(_onSharedChanged);
+    _bannerHoldTimer?.cancel();
+    _bannerEnterController.dispose();
+    _bannerShimmerController.dispose();
+    _bannerExitController.dispose();
     _tabController.dispose();
     _mbtiFlowController.dispose();
     super.dispose();
@@ -822,7 +1078,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     if (!_isLoggedIn || _currentUserId.isEmpty || _isDisposed) return;
     if (_isActivatingMonthlyCard) return;
     final bool recentlySyncedCard = _lastMonthlyCardSyncTime != null &&
-        DateTime.now().difference(_lastMonthlyCardSyncTime!).inSeconds < 5;
+        DateTime.now().difference(_lastMonthlyCardSyncTime!).inSeconds < 10;
     try {
       final data = await _supabase
           .from('profiles')
@@ -854,7 +1110,13 @@ class _MyProfileScreenState extends State<MyProfileScreen>
             if (asset is Map) {
               final String key = (asset['key'] ?? '').toString();
               final String title = (asset['title'] ?? '').toString();
-              final rawVal = gc[key] ?? gc[title];
+              dynamic rawVal = gc[key] ?? gc[title];
+              if (rawVal == null &&
+                  (key == 'monthly_card' ||
+                      title == '搭子月卡' ||
+                      title == 'PULSE月卡')) {
+                rawVal = gc['monthly_card'] ?? gc['PULSE月卡'] ?? gc['搭子月卡'];
+              }
               if (rawVal is Map) {
                 asset['self'] = (rawVal['self'] as int?) ?? asset['self'] ?? 0;
                 asset['gifted'] =
@@ -891,41 +1153,21 @@ class _MyProfileScreenState extends State<MyProfileScreen>
             _userBio = dbBio;
           }
           if (data['favorite_gift'] != null) {
-            _shared.favoriteGift = data['favorite_gift'].toString();
+            final String fav = data['favorite_gift'].toString();
+            _shared.favoriteGift = (fav == '搭子月卡') ? 'PULSE月卡' : fav;
           }
           if (!recentlySyncedCard && data['monthly_card_days'] != null) {
-            _shared.monthlyCardDays = (data['monthly_card_days'] as int?) ?? 0;
-            _shared.isMonthlyCardActive = _shared.monthlyCardDays > 0;
+            final int cloudDays = (data['monthly_card_days'] as int?) ?? 0;
+            if (cloudDays >= _shared.monthlyCardDays) {
+              _shared.monthlyCardDays = cloudDays;
+              _shared.isMonthlyCardActive = cloudDays > 0;
+            }
           }
         });
-        if (!recentlySyncedCard) {
-          _syncCabinetCountsToSupabaseSafely();
-        }
       }
     } catch (e) {
       debugPrint('❌ 讀取個人資料失敗: $e');
     }
-  }
-
-  Future<void> _syncCabinetCountsToSupabaseSafely() async {
-    if (!_isLoggedIn || _currentUserId.isEmpty || _isDisposed) return;
-    final Map<String, dynamic> mapCounts = {};
-    for (final asset in _shared.giftAssets) {
-      if (asset is Map) {
-        final String key = (asset['key'] ?? asset['title'] ?? '').toString();
-        if (key.isNotEmpty) {
-          mapCounts[key] = {
-            'self': (asset['self'] as int?) ?? 0,
-            'gifted': (asset['gifted'] as int?) ?? 0,
-          };
-        }
-      }
-    }
-    try {
-      await _supabase
-          .from('profiles')
-          .update({'gift_counts': mapCounts}).eq('id', _currentUserId);
-    } catch (_) {}
   }
 
   String _resolveProfileDisplayImageUrl() {
@@ -1054,14 +1296,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
           .from('profiles')
           .update({'bio': newBio}).eq('id', _currentUserId);
       if (!_isDisposed && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('個性簽名已同步至雲端',
-                style: TextStyle(fontWeight: _thinWeight)),
-            backgroundColor: Colors.green,
-            duration: Duration(seconds: 1),
-          ),
-        );
+        _showProfileFlyBanner('個性簽名已同步', accentColor: _neonBlue);
       }
     } catch (e) {
       debugPrint('❌ 更新個性簽名失敗: $e');
@@ -1080,7 +1315,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
   }
 
   Future<void> _activateMonthlyCardFromProfile() async {
-    if (!await _ensureLoggedIn('請先登入或註冊以使用月卡')) return;
+    if (!await _ensureLoggedIn('請先登入或註冊以使用 PULSE月卡')) return;
     if (_isActivatingMonthlyCard || _isDisposed) return;
     _isActivatingMonthlyCard = true;
     final bool ok = await _shared.activateMonthlyCardDirectly(addDays: 30);
@@ -1089,27 +1324,24 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     if (ok) {
       _lastMonthlyCardSyncTime = DateTime.now();
       setState(() {});
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('🎉 已啟用 1 張搭子月卡，增加 30 天權益！',
-              style: TextStyle(fontWeight: _thinWeight)),
-          backgroundColor: Colors.green,
-        ),
+      _showProfileFlyBanner(
+        '已啟用PULSE月卡+30天',
+        accentColor: _neonYellow,
       );
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('倉庫中沒有可用的搭子月卡',
-              style: TextStyle(fontWeight: _thinWeight)),
-          backgroundColor: Colors.redAccent,
-        ),
+      _showProfileFlyBanner(
+        '倉庫無可用PULSE月卡',
+        accentColor: const Color(0xFFFF4B2B),
       );
     }
   }
 
   int _getMyGiftTotal(String giftTitle) {
     if (!_isLoggedIn) return 0;
-    final asset = _shared.findAssetByTitle(giftTitle);
+    final asset = _shared.findAssetByTitle(giftTitle) ??
+        (giftTitle == 'PULSE月卡'
+            ? _shared.findAssetByTitle('搭子月卡')
+            : null);
     if (asset == null) return 0;
     final int selfCount = (asset['self'] as int?) ?? 0;
     final int giftedCount = (asset['gifted'] as int?) ?? 0;
@@ -1123,8 +1355,10 @@ class _MyProfileScreenState extends State<MyProfileScreen>
       const WalletScreen(),
       onReturned: () {
         if (!_isDisposed && mounted) {
+          _lastMonthlyCardSyncTime = DateTime.now();
           setState(() {});
-          _reloadAllProfileData(force: true);
+          _loadRelationsFromSupabase();
+          _loadMyGroupsFromSupabase();
         }
       },
     );
@@ -1134,24 +1368,20 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     if (!await _ensureLoggedIn('請先登入或註冊以管理主頁相片')) return;
     final bool isUnlocked = slotIndex < 2 || _shared.isMonthlyCardActive;
     if (!isUnlocked) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('尚未啟用月卡，第 3、4 格相片位需啟用月卡解鎖',
-              style: TextStyle(fontWeight: _thinWeight)),
-          backgroundColor: Color(0xFFFF4B2B),
-          duration: Duration(seconds: 2),
-        ),
+      _showProfileFlyBanner(
+        'PULSE月卡解鎖3、4格',
+        accentColor: const Color(0xFFFF4B2B),
       );
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('已開放相片位 #${slotIndex + 1} 展示',
-            style: const TextStyle(fontWeight: _thinWeight)),
-        backgroundColor: Colors.green,
-        duration: const Duration(seconds: 1),
-      ),
-    );
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const EditAvatarScreen()),
+    ).then((_) {
+      if (!_isDisposed && mounted) {
+        _loadProfileFromSupabase();
+      }
+    });
   }
 
   void _openMbtiQuizPage() {
@@ -1175,11 +1405,10 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     final String currentMbti = _shared.userMbti.trim();
     final bool alreadyTested = currentMbti.isNotEmpty;
     const int quizPointsCost = 20;
-
     showDialog(
       context: context,
       builder: (dialogContext) {
-        final int cardTotal = _getMyGiftTotal('搭子月卡');
+        final int cardTotal = _getMyGiftTotal('PULSE月卡');
         final int currentPoints = _shared.pointsBalance;
         return Dialog(
           backgroundColor: const Color(0xFF0A1422),
@@ -1216,7 +1445,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                       child: Text(
                         alreadyTested
                             ? '已獲得 MBTI 圖標 ($currentMbti) · 是否重新測試？'
-                            : '消耗 $quizPointsCost 點數或一張月卡做測試嗎？',
+                            : '消耗 $quizPointsCost 點數或一張 PULSE月卡做測試嗎？',
                         style: const TextStyle(
                           color: _neonBlue,
                           fontSize: 15,
@@ -1229,8 +1458,8 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                 const SizedBox(height: 12),
                 Text(
                   alreadyTested
-                      ? '您已完成本次 MBTI 測驗並獲得性格圖標。若要重新測試，請選擇消耗 $quizPointsCost 點數或 1 張月卡（目前餘額：$currentPoints 點）：'
-                      : '完成測試將獲得 MBTI 性格圖標。\n請選擇消耗 $quizPointsCost 點數或 1 張月卡開始測試（目前餘額：$currentPoints 點）：',
+                      ? '您已完成本次 MBTI 測驗並獲得性格圖標。若要重新測試，請選擇消耗 $quizPointsCost 點數或 1 張 PULSE月卡（目前餘額：$currentPoints 點）：'
+                      : '完成測試將獲得 MBTI 性格圖標。\n請選擇消耗 $quizPointsCost 點數或 1 張 PULSE月卡開始測試（目前餘額：$currentPoints 點）：',
                   style: const TextStyle(
                     color: Colors.white70,
                     fontSize: 12.5,
@@ -1256,27 +1485,24 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                             horizontal: 10, vertical: 6),
                       ),
                       onPressed: () {
-                        final bool usedCard = _shared
-                            .consumeCardForSelfUse('搭子月卡', quantity: 1);
+                        final bool usedCard = _shared.consumeCardForSelfUse(
+                                'PULSE月卡',
+                                quantity: 1) ||
+                            _shared.consumeCardForSelfUse('搭子月卡',
+                                quantity: 1);
                         Navigator.pop(dialogContext);
                         if (!usedCard) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                  '目前可用月卡不足（剩餘 $cardTotal 張）',
-                                  style:
-                                      const TextStyle(fontWeight: _thinWeight)),
-                              backgroundColor: const Color(0xFFFF4B2B),
-                            ),
+                          _showProfileFlyBanner(
+                            'PULSE月卡不足($cardTotal)',
+                            accentColor: const Color(0xFFFF4B2B),
                           );
                           return;
                         }
-                        _syncCabinetCountsToSupabaseSafely();
                         setState(() {});
                         _openMbtiQuizPage();
                       },
                       child: Text(
-                        alreadyTested ? '月卡重測' : '消耗一張月卡',
+                        alreadyTested ? 'PULSE月卡重測' : '消耗一張PULSE月卡',
                         style: const TextStyle(
                           color: _neonYellow,
                           fontSize: 12,
@@ -1296,19 +1522,9 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                       onPressed: () async {
                         Navigator.pop(dialogContext);
                         if (_shared.pointsBalance < quizPointsCost) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                '點數不足（需要 $quizPointsCost 點，目前 ${_shared.pointsBalance} 點），請先前往錢包充值',
-                                style: const TextStyle(fontWeight: _thinWeight),
-                              ),
-                              backgroundColor: const Color(0xFFFF4B2B),
-                              action: SnackBarAction(
-                                label: '去充值',
-                                textColor: _neonYellow,
-                                onPressed: _openWalletAndRefresh,
-                              ),
-                            ),
+                          _showProfileFlyBanner(
+                            '點數不足20點',
+                            accentColor: const Color(0xFFFF4B2B),
                           );
                           return;
                         }
@@ -1342,14 +1558,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
   }
 
   void _showComingSoonTooltip() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('⚡ 即將上線：九型人格與 IQ 智商測驗即將開放！',
-            style: TextStyle(fontWeight: _thinWeight)),
-        backgroundColor: _neonBlue,
-        duration: Duration(seconds: 2),
-      ),
-    );
+    _showProfileFlyBanner('測驗即將上線', accentColor: _neonBlue);
   }
 
   Widget _buildSingleMbtiImage(String mbtiCode) {
@@ -1529,18 +1738,15 @@ class _MyProfileScreenState extends State<MyProfileScreen>
               return;
             }
             if (workingTags.length >= _maxInterestTags) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('愛好標籤最多只能選擇 $_maxInterestTags 個',
-                      style: TextStyle(fontWeight: _thinWeight)),
-                  backgroundColor: Colors.redAccent,
-                  duration: Duration(seconds: 1),
-                ),
+              _showProfileFlyBanner(
+                '最多$_maxInterestTags個標籤',
+                accentColor: const Color(0xFFFF4B2B),
               );
               return;
             }
             setDialogState(() => workingTags.add(clean));
           }
+
           return AlertDialog(
             backgroundColor: const Color(0xFF1E1E26),
             shape: RoundedRectangleBorder(
@@ -1632,14 +1838,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                   await _shared.saveInterestTagsToSupabase(finalTags);
                   if (!_isDisposed && mounted) {
                     setState(() {});
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('愛好標籤已更新並同步',
-                            style: TextStyle(fontWeight: _thinWeight)),
-                        backgroundColor: Colors.green,
-                        duration: Duration(seconds: 1),
-                      ),
-                    );
+                    _showProfileFlyBanner('愛好標籤已更新', accentColor: _neonBlue);
                   }
                 },
                 child: const Text(
@@ -1709,7 +1908,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     if (!await _ensureLoggedIn('請先登入或註冊以設置喜好項目')) return;
     final giftOptions = [
       '無需求',
-      '搭子月卡',
+      'PULSE月卡',
       '廣告卡',
       '奶茶卡',
       '外賣卡',
@@ -1742,7 +1941,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const Text(
-                      '當其他用戶申請成為好友時，需依設置奉上指定禮品。\n接受申請後方能入帳，月卡及廣告卡可在平台使用。',
+                      '當其他用戶申請成為好友時，需依設置奉上指定禮品。\n接受申請後方能入帳，PULSE月卡及廣告卡可在平台使用。',
                       style: TextStyle(
                         color: Colors.white70,
                         fontSize: 11.5,
@@ -1799,12 +1998,13 @@ class _MyProfileScreenState extends State<MyProfileScreen>
   }
 
   void _showMonthlyCardInfoDialog() async {
-    if (!await _ensureLoggedIn('請先登入或註冊以查看月卡權益')) return;
+    if (!await _ensureLoggedIn('請先登入或註冊以查看 PULSE月卡權益')) return;
     showDialog(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, dialogSetState) {
-          final monthlyAsset = _shared.findAssetByTitle('搭子月卡');
+          final monthlyAsset = _shared.findAssetByTitle('PULSE月卡') ??
+              _shared.findAssetByTitle('搭子月卡');
           final int selfCount = (monthlyAsset?['self'] as int?) ?? 0;
           final int giftedCount = (monthlyAsset?['gifted'] as int?) ?? 0;
           final int totalAvailable = selfCount + giftedCount;
@@ -1820,7 +2020,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                     color: Color(0xFFFFD700), size: 22),
                 SizedBox(width: 8),
                 Text(
-                  '尊貴月卡會員權益',
+                  '尊貴 PULSE月卡會員權益',
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: 16,
@@ -1834,7 +2034,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  '您的月卡目前剩餘：${_shared.monthlyCardDays} 天',
+                  '您的 PULSE月卡目前剩餘：${_shared.monthlyCardDays} 天',
                   style: const TextStyle(
                     color: Color(0xFFFFD700),
                     fontSize: 13,
@@ -1851,7 +2051,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                 ),
                 const SizedBox(height: 12),
                 const Text(
-                  '✨ 月卡專屬權益：',
+                  '✨ PULSE月卡專屬權益：',
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: 12,
@@ -1886,7 +2086,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                     await _activateMonthlyCardFromProfile();
                   },
                   child: const Text(
-                    '啟用月卡 (+30天)',
+                    '啟用 PULSE月卡 (+30天)',
                     style:
                         TextStyle(color: Colors.black, fontWeight: _thinWeight),
                   ),
@@ -1946,13 +2146,6 @@ class _MyProfileScreenState extends State<MyProfileScreen>
         await _supabase.auth.signOut();
       } catch (_) {}
       if (_isDisposed || !mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('帳號與相關資料已全數刪除',
-              style: TextStyle(fontWeight: _thinWeight)),
-          backgroundColor: Color(0xFF0E3A4A),
-        ),
-      );
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (context) => const AuthScreen()),
         (route) => false,
@@ -1960,13 +2153,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     } catch (e) {
       debugPrint('❌ 刪除帳號失敗: $e');
       if (!_isDisposed && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('刪除帳號失敗，請稍後再試: $e',
-                style: const TextStyle(fontWeight: _thinWeight)),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
+        _showProfileFlyBanner('刪除帳號失敗', accentColor: const Color(0xFFFF4B2B));
       }
     } finally {
       if (!_isDisposed && mounted) {
@@ -2277,6 +2464,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
         bioController.dispose();
       }
     }
+
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -2327,7 +2515,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     _resetForActiveUserIfNeeded();
     const Color darkBg = Colors.black;
     const Color cardBg = Color(0xFF1E1E26);
-    final int passCount = _getMyGiftTotal('搭子月卡');
+    final int passCount = _getMyGiftTotal('PULSE月卡');
     final int adCount = _getMyGiftTotal('廣告卡');
     final int teaCount = _getMyGiftTotal('奶茶卡');
     final int deliveryCount = _getMyGiftTotal('外賣卡');
@@ -2340,621 +2528,627 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     final String currentMbti = _isLoggedIn ? _shared.userMbti.trim() : '';
     final List dynamicInterestCategories = _buildUserCategorizedInterests();
     final Color activeTabColor = _currentTabNeonColor();
+
     return DefaultTextStyle.merge(
       style: const TextStyle(fontWeight: _thinWeight),
       child: Scaffold(
         backgroundColor: darkBg,
-        body: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    RepaintBoundary(
-                      child: GestureDetector(
-                        onTap: () async {
-                          if (!await _ensureLoggedIn('請先登入或註冊以更換頭像')) {
-                            return;
-                          }
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                                builder: (context) => const EditAvatarScreen()),
-                          ).then((_) {
-                            if (!_isDisposed && mounted) {
-                              _loadProfileFromSupabase();
-                            }
-                          });
-                        },
-                        child: Stack(
-                          alignment: Alignment.bottomRight,
-                          children: [
-                            CircleAvatar(
-                              radius: 30,
-                              backgroundColor: const Color(0xFF2C2C38),
-                              backgroundImage: displayAvatarUrl.isNotEmpty
-                                  ? CachedNetworkImageProvider(displayAvatarUrl)
-                                  : null,
-                              child: displayAvatarUrl.isEmpty
-                                  ? const Icon(Icons.person,
-                                      size: 40, color: Colors.white38)
-                                  : null,
-                            ),
-                            Container(
-                              padding: const EdgeInsets.all(3),
-                              decoration: const BoxDecoration(
-                                color: Color(0xFFFF4B2B),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(Icons.edit,
-                                  color: Colors.white, size: 12),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                isMale ? Icons.male : Icons.female,
-                                color: isMale
-                                    ? const Color(0xFF6BA8FF)
-                                    : const Color(0xFFFF6B8B),
-                                size: 16,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                _isLoggedIn ? _nickname : '遊客',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 18,
-                                  fontWeight: _thinWeight,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            _isLoggedIn
-                                ? '會員ID: $_currentUserId · $_city'
-                                : '尚未登入 · 點擊前往登入或註冊',
-                            style: const TextStyle(
-                                color: Colors.white54,
-                                fontSize: 11,
-                                fontWeight: _thinWeight),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: _showSettingsBottomSheet,
-                      icon: const Icon(
-                        Icons.settings_outlined,
-                        color: Colors.white70,
-                        size: 20,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Row(
+        body: Stack(
+          children: [
+            SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      flex: 6,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.start,
-                            children: [
-                              Text('關注\n$_followingCount',
-                                  style: const TextStyle(
-                                      color: _neonBlue,
-                                      fontSize: 11,
-                                      height: 1.3,
-                                      fontWeight: _thinWeight),
-                                  textAlign: TextAlign.center),
-                              const SizedBox(width: 20),
-                              Text('好友\n$_friendsCount',
-                                  style: const TextStyle(
-                                      color: _neonBlue,
-                                      fontSize: 11,
-                                      height: 1.3,
-                                      fontWeight: _thinWeight),
-                                  textAlign: TextAlign.center),
-                              const SizedBox(width: 20),
-                              Text('粉絲\n$_followersCount',
-                                  style: const TextStyle(
-                                      color: _neonBlue,
-                                      fontSize: 11,
-                                      height: 1.3,
-                                      fontWeight: _thinWeight),
-                                  textAlign: TextAlign.center),
-                              const SizedBox(width: 20),
-                              Tooltip(
-                                message: '自己發起且進行中的組局數量',
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF1E1E26),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: Colors.white24),
+                    Row(
+                      children: [
+                        RepaintBoundary(
+                          child: GestureDetector(
+                            onTap: () async {
+                              if (!await _ensureLoggedIn('請先登入或註冊以更換頭像')) {
+                                return;
+                              }
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                    builder: (context) => const EditAvatarScreen()),
+                              ).then((_) {
+                                if (!_isDisposed && mounted) {
+                                  _loadProfileFromSupabase();
+                                }
+                              });
+                            },
+                            child: Stack(
+                              alignment: Alignment.bottomRight,
+                              children: [
+                                CircleAvatar(
+                                  radius: 30,
+                                  backgroundColor: const Color(0xFF2C2C38),
+                                  backgroundImage: displayAvatarUrl.isNotEmpty
+                                      ? CachedNetworkImageProvider(displayAvatarUrl)
+                                      : null,
+                                  child: displayAvatarUrl.isEmpty
+                                      ? const Icon(Icons.person,
+                                          size: 40, color: Colors.white38)
+                                      : null,
                                 ),
-                                textStyle: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: _thinWeight),
-                                child: MouseRegion(
-                                  cursor: SystemMouseCursors.click,
-                                  child: Text(
-                                    '組局\n$_myHostedGroupTotal',
-                                    style: const TextStyle(
-                                        color: _neonBlue,
-                                        fontSize: 11,
-                                        height: 1.3,
-                                        fontWeight: _thinWeight),
-                                    textAlign: TextAlign.center,
+                                Container(
+                                  padding: const EdgeInsets.all(3),
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFFFF4B2B),
+                                    shape: BoxShape.circle,
                                   ),
+                                  child: const Icon(Icons.edit,
+                                      color: Colors.white, size: 12),
                                 ),
-                              ),
-                              const SizedBox(width: 20),
-                              Tooltip(
-                                message: '已加入且進行中的組局數量',
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF1E1E26),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: Colors.white24),
-                                ),
-                                textStyle: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: _thinWeight),
-                                child: MouseRegion(
-                                  cursor: SystemMouseCursors.click,
-                                  child: Text(
-                                    '參與\n$_myJoinedGroupTotal',
-                                    style: const TextStyle(
-                                        color: _neonBlue,
-                                        fontSize: 11,
-                                        height: 1.3,
-                                        fontWeight: _thinWeight),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                          const SizedBox(height: 14),
-                          Row(
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              SizedBox(
-                                width: 90,
-                                child: Column(
-                                  children: [
-                                    Row(
-                                      children: [
-                                        _buildPhotoSlot(cardBg, 0, true),
-                                        const SizedBox(width: 6),
-                                        _buildPhotoSlot(cardBg, 1, true),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Row(
-                                      children: [
-                                        _buildPhotoSlot(
-                                            cardBg, 2, photoUnlocked),
-                                        const SizedBox(width: 6),
-                                        _buildPhotoSlot(
-                                            cardBg, 3, photoUnlocked),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    GestureDetector(
-                                      onTap: _showEditBioDialog,
-                                      child: Text(
-                                        _userBio,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Colors.white70,
-                                          fontSize: 12,
-                                          height: 1.3,
-                                          fontWeight: _thinWeight,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    GestureDetector(
-                                      onTap: _showMonthlyCardInfoDialog,
-                                      child: Row(
-                                        children: [
-                                          const Text(
-                                            '月卡還剩 ',
-                                            style: TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 12,
-                                              fontWeight: _thinWeight,
-                                            ),
-                                          ),
-                                          Text(
-                                            '${_isLoggedIn ? _shared.monthlyCardDays : 0}',
-                                            style: const TextStyle(
-                                              color: Color(0xFFFFD700),
-                                              fontSize: 13,
-                                              fontWeight: _thinWeight,
-                                            ),
-                                          ),
-                                          const Text(
-                                            ' 天',
-                                            style: TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 12,
-                                              fontWeight: _thinWeight,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      '出生日期 : $_birthDateText',
-                                      style: const TextStyle(
-                                          color: Colors.white70,
-                                          fontSize: 11,
-                                          fontWeight: _thinWeight),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Row(
-                                      children: [
-                                        Text(
-                                          '星座 : $_zodiacText',
-                                          style: const TextStyle(
-                                              color: Colors.white70,
-                                              fontSize: 11,
-                                              fontWeight: _thinWeight),
-                                        ),
-                                        const SizedBox(width: 14),
-                                        Text(
-                                          '生肖 : $_chineseZodiacText',
-                                          style: const TextStyle(
-                                              color: Colors.white70,
-                                              fontSize: 11,
-                                              fontWeight: _thinWeight),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Column(
-                            children: [
-                              RepaintBoundary(
-                                child: GestureDetector(
-                                  onTap: _onTapMbtiCard,
-                                  child: Container(
-                                    height: 156,
-                                    width: double.infinity,
-                                    clipBehavior: Clip.antiAlias,
-                                    decoration: const BoxDecoration(
-                                      color: Color(0xFF0A0F1D),
-                                      borderRadius: BorderRadius.vertical(
-                                        top: Radius.circular(12),
-                                      ),
-                                    ),
-                                    child: currentMbti.isEmpty
-                                        ? Stack(
-                                            fit: StackFit.expand,
-                                            children: [
-                                              Image.asset(
-                                                'assets/images/MBTI/MBTI_cover.jpg',
-                                                fit: BoxFit.cover,
-                                                gaplessPlayback: true,
-                                                errorBuilder: (_, __, ___) =>
-                                                    Image.asset(
-                                                  'assets/images/MBTI/MBTI_cover_2.jpg',
-                                                  fit: BoxFit.cover,
-                                                  gaplessPlayback: true,
-                                                  errorBuilder: (_, __, ___) =>
-                                                      Container(
-                                                    alignment: Alignment.center,
-                                                    color:
-                                                        const Color(0xFF141A29),
-                                                    child: const Text(
-                                                      '✨ 探索你的 16 型人格地圖\n(點擊進入測驗)',
-                                                      textAlign:
-                                                          TextAlign.center,
-                                                      style: TextStyle(
-                                                        color: _neonBlue,
-                                                        fontWeight: _thinWeight,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                              _build10sMbtiFlowOverlay(),
-                                            ],
-                                          )
-                                        : Stack(
-                                            fit: StackFit.expand,
-                                            children: [
-                                              _buildSingleMbtiImage(currentMbti),
-                                              _build10sMbtiFlowOverlay(),
-                                            ],
-                                          ),
+                              Row(
+                                children: [
+                                  Icon(
+                                    isMale ? Icons.male : Icons.female,
+                                    color: isMale
+                                        ? const Color(0xFF6BA8FF)
+                                        : const Color(0xFFFF6B8B),
+                                    size: 16,
                                   ),
-                                ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    _isLoggedIn ? _nickname : '遊客',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 18,
+                                      fontWeight: _thinWeight,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              Tooltip(
-                                message: '即將上線',
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF1E1E26),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: _neonBlue),
-                                ),
-                                textStyle: const TextStyle(
-                                    color: Colors.white,
+                              const SizedBox(height: 2),
+                              Text(
+                                _isLoggedIn
+                                    ? '會員ID: $_currentUserId · $_city'
+                                    : '尚未登入 · 點擊前往登入或註冊',
+                                style: const TextStyle(
+                                    color: Colors.white54,
                                     fontSize: 11,
                                     fontWeight: _thinWeight),
-                                child: MouseRegion(
-                                  cursor: SystemMouseCursors.click,
-                                  child: GestureDetector(
-                                    onTap: _showComingSoonTooltip,
-                                    child: Container(
-                                      height: 92,
-                                      width: double.infinity,
-                                      clipBehavior: Clip.antiAlias,
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFF0A0F1D),
-                                        borderRadius:
-                                            const BorderRadius.vertical(
-                                          bottom: Radius.circular(12),
-                                        ),
-                                        border: Border.all(
-                                          color: Colors.white
-                                              .withValues(alpha: 0.12),
-                                          width: 1.0,
-                                        ),
-                                      ),
-                                      child: Image.asset(
-                                        'assets/images/MBTI/MBTI_cover_below.jpg',
-                                        fit: BoxFit.cover,
-                                        gaplessPlayback: true,
-                                        errorBuilder: (_, __, ___) =>
-                                            Container(
-                                          color: const Color(0xFF131A2B),
-                                          child: const Center(
-                                            child: Text(
-                                              '九型人格測驗  |  IQ 智商測試\n(即將上線)',
-                                              textAlign: TextAlign.center,
-                                              style: TextStyle(
-                                                color: Colors.white54,
-                                                fontSize: 12,
-                                                fontWeight: _thinWeight,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
                               ),
                             ],
                           ),
-                        ],
-                      ),
+                        ),
+                        IconButton(
+                          onPressed: _showSettingsBottomSheet,
+                          icon: const Icon(
+                            Icons.settings_outlined,
+                            color: Colors.white70,
+                            size: 20,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      flex: 4,
-                      child: RepaintBoundary(
-                        child: GestureDetector(
-                          onTap: _openWalletAndRefresh,
-                          child: Container(
-                            height: 412,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(14),
-                              image: const DecorationImage(
-                                image: AssetImage(
-                                    'assets/images/gift/Gift_seven.png'),
-                                fit: BoxFit.cover,
+                    const SizedBox(height: 16),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          flex: 6,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.start,
+                                children: [
+                                  Text('關注\n$_followingCount',
+                                      style: const TextStyle(
+                                          color: _neonBlue,
+                                          fontSize: 11,
+                                          height: 1.3,
+                                          fontWeight: _thinWeight),
+                                      textAlign: TextAlign.center),
+                                  const SizedBox(width: 20),
+                                  Text('好友\n$_friendsCount',
+                                      style: const TextStyle(
+                                          color: _neonBlue,
+                                          fontSize: 11,
+                                          height: 1.3,
+                                          fontWeight: _thinWeight),
+                                      textAlign: TextAlign.center),
+                                  const SizedBox(width: 20),
+                                  Text('粉絲\n$_followersCount',
+                                      style: const TextStyle(
+                                          color: _neonBlue,
+                                          fontSize: 11,
+                                          height: 1.3,
+                                          fontWeight: _thinWeight),
+                                      textAlign: TextAlign.center),
+                                  const SizedBox(width: 20),
+                                  Tooltip(
+                                    message: '自己發起且進行中的組局數量',
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF1E1E26),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(color: Colors.white24),
+                                    ),
+                                    textStyle: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: _thinWeight),
+                                    child: MouseRegion(
+                                      cursor: SystemMouseCursors.click,
+                                      child: Text(
+                                        '組局\n$_myHostedGroupTotal',
+                                        style: const TextStyle(
+                                            color: _neonBlue,
+                                            fontSize: 11,
+                                            height: 1.3,
+                                            fontWeight: _thinWeight),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 20),
+                                  Tooltip(
+                                    message: '已加入且進行中的組局數量',
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF1E1E26),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(color: Colors.white24),
+                                    ),
+                                    textStyle: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: _thinWeight),
+                                    child: MouseRegion(
+                                      cursor: SystemMouseCursors.click,
+                                      child: Text(
+                                        '參與\n$_myJoinedGroupTotal',
+                                        style: const TextStyle(
+                                            color: _neonBlue,
+                                            fontSize: 11,
+                                            height: 1.3,
+                                            fontWeight: _thinWeight),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                            child: LayoutBuilder(
-                              builder: (context, constraints) {
-                                final double w = constraints.maxWidth;
-                                final double h = constraints.maxHeight;
-                                return Stack(
-                                  children: [
-                                    Positioned(
-                                      top: 8,
-                                      left: 10,
-                                      right: 8,
-                                      child: GestureDetector(
-                                        onTap: _showFavoriteGiftSettingDialog,
-                                        child: Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceBetween,
+                              const SizedBox(height: 14),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SizedBox(
+                                    width: 90,
+                                    child: Column(
+                                      children: [
+                                        Row(
                                           children: [
-                                            Expanded(
-                                              child: Text(
-                                                ' 喜好項目: ${_isLoggedIn ? _shared.favoriteGift : '無需求'}',
-                                                style: const TextStyle(
+                                            _buildPhotoSlot(cardBg, 0, true),
+                                            const SizedBox(width: 6),
+                                            _buildPhotoSlot(cardBg, 1, true),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Row(
+                                          children: [
+                                            _buildPhotoSlot(
+                                                cardBg, 2, photoUnlocked),
+                                            const SizedBox(width: 6),
+                                            _buildPhotoSlot(
+                                                cardBg, 3, photoUnlocked),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        GestureDetector(
+                                          onTap: _showEditBioDialog,
+                                          child: Text(
+                                            _userBio,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white70,
+                                              fontSize: 12,
+                                              height: 1.3,
+                                              fontWeight: _thinWeight,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        GestureDetector(
+                                          onTap: _showMonthlyCardInfoDialog,
+                                          child: Row(
+                                            children: [
+                                              const Text(
+                                                'PULSE月卡還剩 ',
+                                                style: TextStyle(
                                                   color: Colors.white,
-                                                  fontSize: 10,
+                                                  fontSize: 12,
                                                   fontWeight: _thinWeight,
                                                 ),
-                                                overflow: TextOverflow.ellipsis,
                                               ),
-                                            ),
-                                            const Icon(
-                                              Icons.help_outline,
+                                              Text(
+                                                '${_isLoggedIn ? _shared.monthlyCardDays : 0}',
+                                                style: const TextStyle(
+                                                  color: Color(0xFFFFD700),
+                                                  fontSize: 13,
+                                                  fontWeight: _thinWeight,
+                                                ),
+                                              ),
+                                              const Text(
+                                                ' 天',
+                                                style: TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 12,
+                                                  fontWeight: _thinWeight,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Text(
+                                          '出生日期 : $_birthDateText',
+                                          style: const TextStyle(
                                               color: Colors.white70,
-                                              size: 13,
+                                              fontSize: 11,
+                                              fontWeight: _thinWeight),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Row(
+                                          children: [
+                                            Text(
+                                              '星座 : $_zodiacText',
+                                              style: const TextStyle(
+                                                  color: Colors.white70,
+                                                  fontSize: 11,
+                                                  fontWeight: _thinWeight),
+                                            ),
+                                            const SizedBox(width: 14),
+                                            Text(
+                                              '生肖 : $_chineseZodiacText',
+                                              style: const TextStyle(
+                                                  color: Colors.white70,
+                                                  fontSize: 11,
+                                                  fontWeight: _thinWeight),
                                             ),
                                           ],
                                         ),
-                                      ),
+                                      ],
                                     ),
-                                    Positioned(
-                                      top: h * 0.24,
-                                      left: w * 0.22,
-                                      child: _giftCountText('$passCount'),
-                                    ),
-                                    Positioned(
-                                      top: h * 0.24,
-                                      right: w * 0.22,
-                                      child: _giftCountText('$adCount'),
-                                    ),
-                                    Positioned(
-                                      top: h * 0.45,
-                                      left: w * 0.22,
-                                      child: _giftCountText('$teaCount'),
-                                    ),
-                                    Positioned(
-                                      top: h * 0.45,
-                                      right: w * 0.22,
-                                      child: _giftCountText('$deliveryCount'),
-                                    ),
-                                    Positioned(
-                                      top: h * 0.655,
-                                      left: w * 0.22,
-                                      child: _giftCountText('$watchCount'),
-                                    ),
-                                    Positioned(
-                                      top: h * 0.655,
-                                      right: w * 0.22,
-                                      child: _giftCountText('$carCount'),
-                                    ),
-                                    Positioned(
-                                      top: h * 0.89,
-                                      left: w * 0.22,
-                                      child: _giftCountText('$bagCount'),
-                                    ),
-                                    Positioned(
-                                      bottom: 8,
-                                      right: 8,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Column(
+                                children: [
+                                  RepaintBoundary(
+                                    child: GestureDetector(
+                                      onTap: _onTapMbtiCard,
                                       child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 7, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color: Colors.black
-                                              .withValues(alpha: 0.6),
-                                          borderRadius: BorderRadius.circular(6),
+                                        height: 156,
+                                        width: double.infinity,
+                                        clipBehavior: Clip.antiAlias,
+                                        decoration: const BoxDecoration(
+                                          color: Color(0xFF0A0F1D),
+                                          borderRadius: BorderRadius.vertical(
+                                            top: Radius.circular(12),
+                                          ),
                                         ),
-                                        child: const Text(
-                                          '進入商店',
-                                          style: TextStyle(
-                                              color: Colors.white70,
-                                              fontSize: 9.5,
-                                              fontWeight: _thinWeight),
+                                        child: currentMbti.isEmpty
+                                            ? Stack(
+                                                fit: StackFit.expand,
+                                                children: [
+                                                  Image.asset(
+                                                    'assets/images/MBTI/MBTI_cover.jpg',
+                                                    fit: BoxFit.cover,
+                                                    gaplessPlayback: true,
+                                                    errorBuilder: (_, __, ___) =>
+                                                        Image.asset(
+                                                      'assets/images/MBTI/MBTI_cover_2.jpg',
+                                                      fit: BoxFit.cover,
+                                                      gaplessPlayback: true,
+                                                      errorBuilder: (_, __, ___) =>
+                                                          Container(
+                                                        alignment: Alignment.center,
+                                                        color:
+                                                            const Color(0xFF141A29),
+                                                        child: const Text(
+                                                          '✨ 探索你的 16 型人格地圖\n(點擊進入測驗)',
+                                                          textAlign:
+                                                              TextAlign.center,
+                                                          style: TextStyle(
+                                                            color: _neonBlue,
+                                                            fontWeight: _thinWeight,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  _build10sMbtiFlowOverlay(),
+                                                ],
+                                              )
+                                            : Stack(
+                                                fit: StackFit.expand,
+                                                children: [
+                                                  _buildSingleMbtiImage(currentMbti),
+                                                  _build10sMbtiFlowOverlay(),
+                                                ],
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                  Tooltip(
+                                    message: '即將上線',
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF1E1E26),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(color: _neonBlue),
+                                    ),
+                                    textStyle: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: _thinWeight),
+                                    child: MouseRegion(
+                                      cursor: SystemMouseCursors.click,
+                                      child: GestureDetector(
+                                        onTap: _showComingSoonTooltip,
+                                        child: Container(
+                                          height: 92,
+                                          width: double.infinity,
+                                          clipBehavior: Clip.antiAlias,
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF0A0F1D),
+                                            borderRadius:
+                                                const BorderRadius.vertical(
+                                              bottom: Radius.circular(12),
+                                            ),
+                                            border: Border.all(
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.12),
+                                              width: 1.0,
+                                            ),
+                                          ),
+                                          child: Image.asset(
+                                            'assets/images/MBTI/MBTI_cover_below.jpg',
+                                            fit: BoxFit.cover,
+                                            gaplessPlayback: true,
+                                            errorBuilder: (_, __, ___) =>
+                                                Container(
+                                              color: const Color(0xFF131A2B),
+                                              child: const Center(
+                                                child: Text(
+                                                  '九型人格測驗  |  IQ 智商測試\n(即將上線)',
+                                                  textAlign: TextAlign.center,
+                                                  style: TextStyle(
+                                                    color: Colors.white54,
+                                                    fontSize: 12,
+                                                    fontWeight: _thinWeight,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
-                                    Positioned.fill(
-                                      child: _build10sCabinetFlowOverlay(),
-                                    ),
-                                  ],
-                                );
-                              },
-                            ),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                if (_isLoggedIn)
-                  ProfileActivityInterestsTabsSection(
-                    tabController: _tabController,
-                    primaryColor: activeTabColor,
-                    cardBg: cardBg,
-                    recentEventTitle: _recentEventTitle,
-                    recentEventTime: _recentEventTime,
-                    recentEventVenue: _recentEventVenue,
-                    recentEventHostImage: _recentEventHostImage,
-                    recentEventPromoTitle: _recentEventPromoTitle,
-                    recentEventSubIcon: _recentEventSubIcon,
-                    recentEventsList: _recentEventsList,
-                    ownPostsList: _ownPostsList,
-                    activityVideosList: _activityVideosList,
-                    bookmarkedVideosList: _bookmarkedVideosList,
-                    likedPostsList: _likedPostsList,
-                    interestCategories: dynamicInterestCategories,
-                    showActivityRecord: _shared.showActivityRecord,
-                    showInterestTags: _shared.showInterestTags,
-                    showBottomTabs: _shared.showBottomTabs,
-                    isSelf: true,
-                    isFriend: true,
-                    onEditInterestTags: _showEditInterestTagsDialog,
-                  )
-                else
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: cardBg,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: _neonBlue.withValues(alpha: 0.3)),
-                    ),
-                    child: Column(
-                      children: [
-                        const Text(
-                          '登入後管理個人動態、參與組局與收藏',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 13.5,
-                            fontWeight: _thinWeight,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF102433),
-                            side: const BorderSide(color: _neonBlue),
-                          ),
-                          onPressed: () =>
-                              _ensureLoggedIn('請先登入或註冊以管理個人主頁'),
-                          child: const Text(
-                            '立即登入 / 註冊',
-                            style: TextStyle(
-                              color: _neonBlue,
-                              fontSize: 12.5,
-                              fontWeight: _thinWeight,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 4,
+                          child: RepaintBoundary(
+                            child: GestureDetector(
+                              onTap: _openWalletAndRefresh,
+                              child: Container(
+                                height: 412,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(14),
+                                  image: const DecorationImage(
+                                    image: AssetImage(
+                                        'assets/images/gift/Gift_seven.png'),
+                                    fit: BoxFit.cover,
+                                  ),
+                                ),
+                                child: LayoutBuilder(
+                                  builder: (context, constraints) {
+                                    final double w = constraints.maxWidth;
+                                    final double h = constraints.maxHeight;
+                                    return Stack(
+                                      children: [
+                                        Positioned(
+                                          top: 8,
+                                          left: 10,
+                                          right: 8,
+                                          child: GestureDetector(
+                                            onTap: _showFavoriteGiftSettingDialog,
+                                            child: Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.spaceBetween,
+                                              children: [
+                                                Expanded(
+                                                  child: Text(
+                                                    ' 喜好項目: ${_isLoggedIn ? _shared.favoriteGift : '無需求'}',
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 10,
+                                                      fontWeight: _thinWeight,
+                                                    ),
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                                const Icon(
+                                                  Icons.help_outline,
+                                                  color: Colors.white70,
+                                                  size: 13,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                        Positioned(
+                                          top: h * 0.24,
+                                          left: w * 0.22,
+                                          child: _giftCountText('$passCount'),
+                                        ),
+                                        Positioned(
+                                          top: h * 0.24,
+                                          right: w * 0.22,
+                                          child: _giftCountText('$adCount'),
+                                        ),
+                                        Positioned(
+                                          top: h * 0.45,
+                                          left: w * 0.22,
+                                          child: _giftCountText('$teaCount'),
+                                        ),
+                                        Positioned(
+                                          top: h * 0.45,
+                                          right: w * 0.22,
+                                          child: _giftCountText('$deliveryCount'),
+                                        ),
+                                        Positioned(
+                                          top: h * 0.655,
+                                          left: w * 0.22,
+                                          child: _giftCountText('$watchCount'),
+                                        ),
+                                        Positioned(
+                                          top: h * 0.655,
+                                          right: w * 0.22,
+                                          child: _giftCountText('$carCount'),
+                                        ),
+                                        Positioned(
+                                          top: h * 0.89,
+                                          left: w * 0.22,
+                                          child: _giftCountText('$bagCount'),
+                                        ),
+                                        Positioned(
+                                          bottom: 8,
+                                          right: 8,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 7, vertical: 3),
+                                            decoration: BoxDecoration(
+                                              color: Colors.black
+                                                  .withValues(alpha: 0.6),
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: const Text(
+                                              '進入商店',
+                                              style: TextStyle(
+                                                  color: Colors.white70,
+                                                  fontSize: 9.5,
+                                                  fontWeight: _thinWeight),
+                                            ),
+                                          ),
+                                        ),
+                                        Positioned.fill(
+                                          child: _build10sCabinetFlowOverlay(),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ),
                             ),
                           ),
                         ),
                       ],
                     ),
-                  ),
-                const SizedBox(height: 30),
-              ],
+                    const SizedBox(height: 16),
+                    if (_isLoggedIn)
+                      ProfileActivityInterestsTabsSection(
+                        tabController: _tabController,
+                        primaryColor: activeTabColor,
+                        cardBg: cardBg,
+                        recentEventTitle: _recentEventTitle,
+                        recentEventTime: _recentEventTime,
+                        recentEventVenue: _recentEventVenue,
+                        recentEventHostImage: _recentEventHostImage,
+                        recentEventPromoTitle: _recentEventPromoTitle,
+                        recentEventSubIcon: _recentEventSubIcon,
+                        recentEventsList: _recentEventsList,
+                        ownPostsList: _ownPostsList,
+                        activityVideosList: _activityVideosList,
+                        bookmarkedVideosList: _bookmarkedVideosList,
+                        likedPostsList: _likedPostsList,
+                        interestCategories: dynamicInterestCategories,
+                        showActivityRecord: _shared.showActivityRecord,
+                        showInterestTags: _shared.showInterestTags,
+                        showBottomTabs: _shared.showBottomTabs,
+                        isSelf: true,
+                        isFriend: true,
+                        onEditInterestTags: _showEditInterestTagsDialog,
+                      )
+                    else
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: cardBg,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: _neonBlue.withValues(alpha: 0.3)),
+                        ),
+                        child: Column(
+                          children: [
+                            const Text(
+                              '登入後管理個人動態、參與組局與收藏',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 13.5,
+                                fontWeight: _thinWeight,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF102433),
+                                side: const BorderSide(color: _neonBlue),
+                              ),
+                              onPressed: () =>
+                                  _ensureLoggedIn('請先登入或註冊以管理個人主頁'),
+                              child: const Text(
+                                '立即登入 / 註冊',
+                                style: TextStyle(
+                                  color: _neonBlue,
+                                  fontSize: 12.5,
+                                  fontWeight: _thinWeight,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    const SizedBox(height: 30),
+                  ],
+                ),
+              ),
             ),
-          ),
+            _buildProfileTechFlyBannerLayer(),
+          ],
         ),
       ),
     );
@@ -3022,5 +3216,66 @@ class _MyProfileScreenState extends State<MyProfileScreen>
         fontWeight: _thinWeight,
       ),
     );
+  }
+}
+
+class _ProfileTechStreamLinesPainter extends CustomPainter {
+  final double progress;
+  final bool isLeaving;
+  final Color accentColor;
+
+  _ProfileTechStreamLinesPainter({
+    required this.progress,
+    required this.isLeaving,
+    required this.accentColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double w = size.width;
+    final double h = size.height;
+    const List<double> yRatios = [0.16, 0.34, 0.52, 0.70, 0.86];
+    const List<double> lenRatios = [0.45, 0.65, 0.38, 0.68, 0.42];
+    const List<double> speeds = [1.15, 0.95, 1.25, 1.05, 1.20];
+    const List<double> alphas = [0.35, 0.50, 0.30, 0.45, 0.32];
+    const List<double> strokes = [1.2, 1.4, 1.0, 1.3, 1.1];
+    for (int i = 0; i < yRatios.length; i++) {
+      final double y = h * yRatios[i];
+      final double len = w * lenRatios[i];
+      final double speed = speeds[i];
+      final double baseAlpha = alphas[i];
+      final double strokeW = strokes[i];
+      final double t = (progress * speed).clamp(0.0, 1.0);
+      final double headX = !isLeaving
+          ? w * 1.20 - t * (w * 0.90) + (i % 2 == 0 ? 20 : -16)
+          : w * 0.50 - t * (w * 1.40) + 40;
+      final double tailX = headX + len;
+      final Paint paint = Paint()
+        ..strokeWidth = strokeW
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke
+        ..shader = LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: [
+            accentColor.withValues(alpha: baseAlpha),
+            accentColor.withValues(alpha: baseAlpha * 0.35),
+            Colors.transparent,
+          ],
+        ).createShader(Rect.fromLTRB(
+          math.min(headX, tailX),
+          y - 2,
+          math.max(headX, tailX),
+          y + 2,
+        ));
+      canvas.drawLine(Offset(headX, y), Offset(tailX, y), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ProfileTechStreamLinesPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.isLeaving != isLeaving ||
+        oldDelegate.accentColor != accentColor;
   }
 }

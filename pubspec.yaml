@@ -18,6 +18,7 @@ dependencies:
   in_app_purchase: ^3.2.0
   shared_preferences: ^2.3.3
   crypto: ^3.0.6
+  lottie: ^3.1.2
 
 dev_dependencies:
   flutter_test:
@@ -31,6 +32,7 @@ flutter:
     - assets/images/
     - assets/images/entertainment/
     - assets/images/festival/
+    - assets/images/first_emoti/
     - assets/images/food/
     - assets/images/gift/
     - assets/images/leisure/

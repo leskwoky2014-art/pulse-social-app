@@ -94,6 +94,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
   late bool _isUserInGroup;
   bool _hasAppliedToGroup = false;
   late int _activeJoinedCount;
+  bool _isJoiningGroup = false;
   String _joinLimitReminderText = '';
 
   late String _currentGroupName;
@@ -116,6 +117,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
   XFile? _localCoverFile;
   Uint8List? _localCoverBytes;
   double _coverScale = 1.0;
+
   String _currentVideoUrl = '';
   XFile? _localVideoFile;
   double _videoScale = 1.0;
@@ -136,6 +138,45 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
   bool get _isGroupEnded => _isDismissedByHost || _isNaturalExpired;
   bool get _effectiveApprovalRequired =>
       _approvalAfterFiveEnabled && _enrolledCount >= _approvalThresholdMembers;
+
+  bool _isMemberSelf(Map m) {
+    final uid = (m['userId'] ?? m['user_id'] ?? '').toString().trim();
+    final name = (m['name'] ?? '').toString().trim();
+    final myName = _shared.currentUserName.trim();
+    return (uid.isNotEmpty && currentUserId.isNotEmpty && uid == currentUserId) ||
+        (myName.isNotEmpty && name == myName);
+  }
+
+  Future<int> _countUserActiveJoinedGroupsFromCloud() async {
+    final String uid = currentUserId;
+    if (uid.isEmpty) return _activeJoinedCount;
+    try {
+      final rows = await _supabase
+          .from('groups')
+          .select('id, status, is_dismissed, event_date, start_time, group_members');
+      int count = 0;
+      for (final raw in rows) {
+        if (raw is! Map) continue;
+        final statusVal = (raw['status'] ?? '').toString().trim();
+        if (raw['is_dismissed'] == true || statusVal == 'dismissed') {
+          continue;
+        }
+        final dt = _parseEventDateTime(
+          (raw['event_date'] ?? '').toString(),
+          (raw['start_time'] ?? '').toString(),
+        );
+        if (dt != null && !DateTime.now().isBefore(dt.add(const Duration(hours: 6)))) {
+          continue;
+        }
+        final List mList = (raw['group_members'] as List?) ?? const [];
+        final bool joined = mList.any((m) => m is Map && _isMemberSelf(m));
+        if (joined) count++;
+      }
+      return count;
+    } catch (_) {
+      return _activeJoinedCount;
+    }
+  }
 
   DateTime? _parseEventDateTime(String dateStr, String timeStr) {
     try {
@@ -724,15 +765,9 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
     }
     if (updates.isNotEmpty) await _updateGroupFieldsInSupabase(updates);
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            mode == 0 ? '已更新群組主圖' : '已更新活動短片',
-            style: const TextStyle(fontWeight: _thinWeight),
-          ),
-          backgroundColor: const Color(0xFF0E3A4A),
-          duration: const Duration(seconds: 1),
-        ),
+      _shared.showTechBanner(
+        mode == 0 ? '已更新主圖' : '已更新短片',
+        accentColor: _neonCyan,
       );
     }
   }
@@ -818,12 +853,9 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
       }
     }
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('本群已解散，已釋放開局名額',
-              style: TextStyle(fontWeight: _thinWeight)),
-          backgroundColor: Colors.redAccent,
-        ),
+      _shared.showTechBanner(
+        '本群已解散',
+        accentColor: Colors.redAccent,
       );
       if (Navigator.canPop(context)) Navigator.pop(context, true);
     }
@@ -924,11 +956,9 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
   }
 
   void _showPermissionDenied(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message, style: const TextStyle(fontWeight: _thinWeight)),
-        backgroundColor: Colors.redAccent,
-      ),
+    _shared.showTechBanner(
+      message,
+      accentColor: Colors.redAccent,
     );
   }
 
@@ -1045,118 +1075,147 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
     _shared.notifyStateChanged();
   }
 
-  void _handleJoinOrApplyGroup() {
+  Future<void> _handleJoinOrApplyGroup() async {
+    if (_isJoiningGroup) return;
     if (_isGroupEnded) {
-      _showPermissionDenied('本活動已結束或已解散，無法再申請或加入');
+      _showPermissionDenied('活動已結束或已解散');
       return;
     }
     if (_hasAppliedToGroup) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('您已提交入群申請，請耐心等待群主或管理員批核',
-              style: TextStyle(fontWeight: _thinWeight)),
-          backgroundColor: Color(0xFF0E3A4A),
-        ),
+      _shared.showTechBanner(
+        '已申請待批核',
+        accentColor: _neonCyan,
       );
       return;
     }
     if (_enrolledCount >= _currentMaxMembers) {
       setState(() {
         _joinLimitReminderText =
-            '本組局人數已滿（$_enrolledCount/$_currentMaxMembers），暫無法加入';
+            '本組局人數已滿（$_enrolledCount/$_currentMaxMembers），無法再加入';
       });
-      _showPermissionDenied('抱歉，本組局已達人數上限！');
+      _showPermissionDenied('本群已滿人');
       return;
     }
-    if (_activeJoinedCount >= _maxActiveJoinedLimit) {
-      final String reminder = _shared.isMonthlyCardActive
-          ? '已到加入上限（有月卡最多同時加入 $_vipMaxActiveJoined 個活動，目前 $_activeJoinedCount 個）'
-          : '已到加入上限（無月卡最多同時加入 $_freeMaxActiveJoined 個活動，目前 $_activeJoinedCount 個；開通月卡可至 $_vipMaxActiveJoined 個）';
-      setState(() => _joinLimitReminderText = reminder);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(reminder, style: const TextStyle(fontWeight: _thinWeight)),
-          backgroundColor: const Color(0xFF0E3A4A),
-        ),
-      );
-      return;
-    }
-    setState(() => _joinLimitReminderText = '');
-    final String actorName =
-        _shared.currentUserName.isNotEmpty ? _shared.currentUserName : '茶花 🤍';
-    final String? gid = widget.groupId;
-    if (_effectiveApprovalRequired) {
-      final Map<String, dynamic> appPayload = {
-        'userId': currentUserId,
-        'name': actorName,
-        'note': '申請加入本組局',
-        'activeJoinedCount': _activeJoinedCount,
-        'isMonthlyCardActive': _shared.isMonthlyCardActive,
-        'appliedAt': DateTime.now().toIso8601String(),
-      };
+    _isJoiningGroup = true;
+    try {
+      final String? gid = widget.groupId;
+      if (gid != null && gid.trim().isNotEmpty) {
+        final latestRow =
+            await _shared.fetchGroupLatestFromSupabase(gid.trim());
+        if (latestRow != null && mounted) {
+          _applyGroupRowData(Map<String, dynamic>.from(latestRow as Map));
+          if (_isGroupEnded) {
+            _showPermissionDenied('活動已結束或已解散');
+            return;
+          }
+          if (_enrolledCount >= _currentMaxMembers) {
+            setState(() {
+              _joinLimitReminderText =
+                  '本組局人數已滿（$_enrolledCount/$_currentMaxMembers），無法再加入';
+            });
+            _showPermissionDenied('本群已滿人');
+            return;
+          }
+        }
+      }
+      final int syncedJoinedCount = await _countUserActiveJoinedGroupsFromCloud();
+      if (!mounted) return;
+      _activeJoinedCount = syncedJoinedCount;
+      if (_activeJoinedCount >= _maxActiveJoinedLimit) {
+        final String reminder = _shared.isMonthlyCardActive
+            ? '已到加入上限（月卡最多同時加入 $_vipMaxActiveJoined 個活動，目前 $_activeJoinedCount 個）'
+            : '已到加入上限（無月卡最多同時加入 $_freeMaxActiveJoined 個活動，目前 $_activeJoinedCount 個；開通月卡可至 $_vipMaxActiveJoined 個）';
+        setState(() => _joinLimitReminderText = reminder);
+        _shared.showTechBanner(
+          _shared.isMonthlyCardActive ? '已達6群上限' : '無月卡限2群',
+          accentColor: _neonCyan,
+        );
+        return;
+      }
+      setState(() => _joinLimitReminderText = '');
+      final String actorName = _shared.currentUserName.isNotEmpty
+          ? _shared.currentUserName
+          : '茶花 🤍';
+      if (_effectiveApprovalRequired) {
+        final Map<String, dynamic> appPayload = {
+          'userId': currentUserId,
+          'name': actorName,
+          'note': '申請加入本組局',
+          'activeJoinedCount': _activeJoinedCount,
+          'isMonthlyCardActive': _shared.isMonthlyCardActive,
+          'appliedAt': DateTime.now().toIso8601String(),
+        };
+        setState(() {
+          _hasAppliedToGroup = true;
+          _pendingApplicants
+            ..removeWhere((a) =>
+                a is Map &&
+                (a['userId'] ?? a['user_id'] ?? '').toString().trim() ==
+                    currentUserId)
+            ..insert(0, appPayload);
+        });
+        if (gid != null && gid.trim().isNotEmpty) {
+          _shared.submitGroupApplicationToSupabase(
+            groupId: gid.trim(),
+            applicantName: actorName,
+            note: '申請加入本組局',
+            activeJoinedCount: _activeJoinedCount,
+            isMonthlyCardActive: _shared.isMonthlyCardActive,
+          );
+        }
+        _shared.showTechBanner(
+          '已送出入群申請',
+          accentColor: _neonCyan,
+        );
+        return;
+      }
+      final updated = List.from(_membersList);
+      final bool alreadyInList = updated.any((raw) {
+        final m = raw as Map;
+        final uid = (m['userId'] ?? m['user_id'] ?? '').toString().trim();
+        final name = (m['name'] ?? '').toString().trim();
+        return (uid.isNotEmpty &&
+                currentUserId.isNotEmpty &&
+                uid == currentUserId) ||
+            (name.isNotEmpty && name == actorName);
+      });
+      if (!alreadyInList) {
+        updated.add({'userId': currentUserId, 'name': actorName, 'role': '群友'});
+      }
+      final int nextCount = updated.length.clamp(0, _currentMaxMembers);
       setState(() {
-        _hasAppliedToGroup = true;
-        _pendingApplicants
-          ..removeWhere((a) =>
-              a is Map &&
-              (a['userId'] ?? a['user_id'] ?? '').toString().trim() ==
-                  currentUserId)
-          ..insert(0, appPayload);
+        _isUserInGroup = true;
+        _hasAppliedToGroup = false;
+        _currentRole = GroupRole.member;
+        _enrolledCount = nextCount;
+        _membersList = updated;
+        _activeJoinedCount += 1;
       });
       if (gid != null && gid.trim().isNotEmpty) {
-        _shared.submitGroupApplicationToSupabase(
+        _shared.syncDirectJoinToSupabase(
           groupId: gid.trim(),
-          applicantName: actorName,
-          note: '申請加入本組局',
-          activeJoinedCount: _activeJoinedCount,
-          isMonthlyCardActive: _shared.isMonthlyCardActive,
+          members: updated,
+          enrolledCount: nextCount,
         );
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('已送出入群申請，狀態已更新為「已申請」',
-              style: TextStyle(fontWeight: _thinWeight)),
-          backgroundColor: Color(0xFF0E3A4A),
+      _shared.showTechBanner(
+        '已加入群組',
+        accentColor: _neonCyan,
+      );
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (context) => ChatDetailScreen(
+            groupId: widget.groupId,
+            chatTitle: _currentGroupName,
+            isGroup: true,
+            isDismissed: _isGroupEnded,
+          ),
         ),
       );
-      return;
+    } finally {
+      _isJoiningGroup = false;
     }
-    final updated = List.from(_membersList);
-    final bool alreadyInList = updated.any((raw) {
-      final m = raw as Map;
-      final uid = (m['userId'] ?? m['user_id'] ?? '').toString().trim();
-      final name = (m['name'] ?? '').toString().trim();
-      return (uid.isNotEmpty &&
-              currentUserId.isNotEmpty &&
-              uid == currentUserId) ||
-          (name.isNotEmpty && name == actorName);
-    });
-    if (!alreadyInList) {
-      updated.add({'userId': currentUserId, 'name': actorName, 'role': '群友'});
-    }
-    final int nextCount = updated.length.clamp(0, _currentMaxMembers);
-    setState(() {
-      _isUserInGroup = true;
-      _hasAppliedToGroup = false;
-      _currentRole = GroupRole.member;
-      _enrolledCount = nextCount;
-      _membersList = updated;
-      _activeJoinedCount += 1;
-    });
-    if (gid != null && gid.trim().isNotEmpty) {
-      _shared.syncDirectJoinToSupabase(
-        groupId: gid.trim(),
-        members: updated,
-        enrolledCount: nextCount,
-      );
-    }
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('已直接成功加入群組！歡迎！',
-            style: TextStyle(fontWeight: _thinWeight)),
-        backgroundColor: Color(0xFF0E3A4A),
-      ),
-    );
   }
 
   BoxDecoration _techBoxDecoration({
