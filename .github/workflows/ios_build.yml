@@ -25,17 +25,13 @@ jobs:
           java-version: '17'
 
       - name: Set up Flutter
-        run: |
-          for i in 1 2 3; do
-            rm -rf $HOME/flutter
-            if git clone --depth 1 https://github.com/flutter/flutter.git -b stable $HOME/flutter; then
-              break
-            fi
-            echo "Retry $i cloning Flutter..."
-            sleep 5
-          done
-          echo "$HOME/flutter/bin" >> $GITHUB_PATH
-          flutter doctor -v
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Verify Flutter
+        run: flutter --version
 
       - name: Install Apple Distribution Certificate and Provisioning Profile
         id: signing
