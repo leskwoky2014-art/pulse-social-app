@@ -5,6 +5,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:video_player/video_player.dart';
 import 'app_shared_state.dart';
 import 'auth_screen.dart';
 import 'blacklist_screen.dart';
@@ -30,10 +31,18 @@ class _MyProfileScreenState extends State<MyProfileScreen>
   static const Color _neonYellow = Color(0xFFFFF01F);
   static const FontWeight _thinWeight = FontWeight.w300;
   static const int _maxBannerLineChars = 13;
+  static const String _boyStyleVideoAsset = 'assets/images/style_boy.mp4';
+  static const String _girlStyleVideoAsset = 'assets/images/style_girl.mp4';
+  // 若你的店鋪圖是 .png，把這裡的 .jpg 改成 .png 即可
+  static const _fashionCoverOptions = [
+    {'label': '服飾精品店', 'asset': 'assets/images/dress_shop.jpg'},
+    {'label': '美妝保養店', 'asset': 'assets/images/beauty_shop.jpg'},
+    {'label': '髮型造型店', 'asset': 'assets/images/hair_shop.jpg'},
+    {'label': '鞋履潮流店', 'asset': 'assets/images/shoes_shop.jpg'},
+  ];
 
   final AppSharedState _shared = AppSharedState.instance;
   final SupabaseClient _supabase = Supabase.instance.client;
-
   String get _currentUserId => _shared.resolveActiveUserIdentity().trim();
   bool get _isLoggedIn => _shared.isAuthenticated && _currentUserId.isNotEmpty;
   String _lastLoadedUserId = '';
@@ -54,6 +63,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
   bool _isRefreshingTabsData = false;
   bool _isActivatingMonthlyCard = false;
   bool _isDeletingAccount = false;
+  bool _isSavingFashionCover = false;
   DateTime? _lastMonthlyCardSyncTime;
 
   String _nickname = '遊客';
@@ -62,12 +72,12 @@ class _MyProfileScreenState extends State<MyProfileScreen>
   String _avatarUrl = '';
   String _dynamicAvatarUrl = '';
   String _activeAvatarType = 'static';
+  String _fashionCoverAsset = 'assets/images/dress_shop.jpg';
   List _profilePhotos = ['', '', '', ''];
   String _userBio = '登入後編輯個性簽名與個人資料';
   String _birthDateText = '--/--';
   String _zodiacText = '--';
   String _chineseZodiacText = '--';
-
   int _followingCount = 0;
   int _friendsCount = 0;
   int _followersCount = 0;
@@ -79,17 +89,18 @@ class _MyProfileScreenState extends State<MyProfileScreen>
   List _activityVideosList = [];
   List _bookmarkedVideosList = [];
   List _likedPostsList = [];
-
   String _recentEventTitle = '';
   String _recentEventTime = '';
   String _recentEventVenue = '';
-  final String _recentEventHostImage = '';
+  String _recentEventHostImage = '';
   final String _recentEventPromoTitle = '現場短片與活動介紹';
   final String _recentEventSubIcon = 'assets/images/party/chill_bar.png';
 
   late AnimationController _mbtiFlowController;
-  static const int _maxInterestTags = 8;
+  VideoPlayerController? _styleVideoController;
+  String _activeStyleAsset = '';
 
+  static const int _maxInterestTags = 8;
   static const Map _tagIconMap = {
     '燒烤派對': 'assets/images/food/bbq_grill.png',
     '漢堡披薩': 'assets/images/food/burger_and_pizza.png',
@@ -315,6 +326,185 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     },
   ];
 
+  String _desiredStyleVideoAsset() {
+    return _gender.trim() == '女' ? _girlStyleVideoAsset : _boyStyleVideoAsset;
+  }
+
+  Future<void> _syncStyleVideoForGender() async {
+    if (_isDisposed || !mounted) return;
+    final String targetAsset = _desiredStyleVideoAsset();
+    if (_activeStyleAsset == targetAsset &&
+        _styleVideoController != null &&
+        _styleVideoController!.value.isInitialized) {
+      try {
+        if (!_styleVideoController!.value.isPlaying) {
+          await _styleVideoController!.play();
+        }
+      } catch (_) {}
+      return;
+    }
+    _activeStyleAsset = targetAsset;
+    final oldCtrl = _styleVideoController;
+    _styleVideoController = null;
+    if (oldCtrl != null) {
+      try {
+        await oldCtrl.setVolume(0);
+        await oldCtrl.pause();
+        await oldCtrl.dispose();
+      } catch (_) {}
+    }
+    final nextCtrl = VideoPlayerController.asset(targetAsset);
+    _styleVideoController = nextCtrl;
+    try {
+      await nextCtrl.initialize();
+      await nextCtrl.setLooping(true);
+      await nextCtrl.setVolume(0);
+      if (_isDisposed || !mounted || _styleVideoController != nextCtrl) {
+        try {
+          await nextCtrl.dispose();
+        } catch (_) {}
+        return;
+      }
+      await nextCtrl.play();
+    } catch (_) {}
+  }
+
+  Future<void> _saveFashionCoverToSupabase(String nextAsset) async {
+    final String cleanAsset = nextAsset.trim();
+    if (cleanAsset.isEmpty || _isSavingFashionCover) return;
+    setState(() {
+      _fashionCoverAsset = cleanAsset;
+      _isSavingFashionCover = true;
+    });
+    if (!_isLoggedIn || _currentUserId.isEmpty) {
+      _isSavingFashionCover = false;
+      return;
+    }
+    try {
+      await _supabase
+          .from('profiles')
+          .update({'fashion_cover': cleanAsset}).eq('id', _currentUserId);
+      _shared.notifyStateChanged();
+      if (!_isDisposed && mounted) {
+        _showProfileFlyBanner('時尚封面已儲存', accentColor: _neonBlue);
+      }
+    } catch (e) {
+      debugPrint('❌ 儲存時尚封面至 Supabase 失敗: $e');
+      if (!_isDisposed && mounted) {
+        _showProfileFlyBanner('封面同步失敗', accentColor: const Color(0xFFFF4B2B));
+      }
+    } finally {
+      if (!_isDisposed && mounted) {
+        setState(() => _isSavingFashionCover = false);
+      } else {
+        _isSavingFashionCover = false;
+      }
+    }
+  }
+
+  void _openFashionCoverPickerDialog() async {
+    if (!await _ensureLoggedIn('請先登入或註冊以設定時尚封面')) return;
+    if (_isDisposed || !mounted) return;
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF151C2B),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: _neonBlue.withValues(alpha: 0.45)),
+        ),
+        title: const Text(
+          '選擇你的時尚封面',
+          style: TextStyle(
+            color: _neonBlue,
+            fontSize: 16,
+            fontWeight: _thinWeight,
+          ),
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: GridView.builder(
+            shrinkWrap: true,
+            itemCount: _fashionCoverOptions.length,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 10,
+              mainAxisSpacing: 10,
+              childAspectRatio: 0.78,
+            ),
+            itemBuilder: (context, index) {
+              final Map<String, String> opt = _fashionCoverOptions[index];
+              final String assetPath = opt['asset'] ?? '';
+              final String label = opt['label'] ?? '';
+              final bool isSelected = _fashionCoverAsset == assetPath;
+              return GestureDetector(
+                onTap: () {
+                  Navigator.pop(dialogContext);
+                  unawaited(_saveFashionCoverToSupabase(assetPath));
+                },
+                child: Container(
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0A0F1D),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: isSelected ? _neonYellow : Colors.white24,
+                      width: isSelected ? 2.0 : 1.0,
+                    ),
+                  ),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image.asset(
+                        assetPath,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Center(
+                          child: Text(
+                            label,
+                            style: const TextStyle(
+                                color: Colors.white70, fontSize: 12),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 5),
+                          color: Colors.black.withValues(alpha: 0.72),
+                          child: Text(
+                            label,
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: isSelected ? _neonYellow : Colors.white,
+                              fontSize: 11.5,
+                              fontWeight: _thinWeight,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('關閉',
+                style: TextStyle(color: Colors.white54, fontWeight: _thinWeight)),
+          ),
+        ],
+      ),
+    );
+  }
+
   String _hashPassword(String raw) {
     return sha256.convert(utf8.encode(raw.trim())).toString();
   }
@@ -326,6 +516,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     _avatarUrl = '';
     _dynamicAvatarUrl = '';
     _activeAvatarType = 'static';
+    _fashionCoverAsset = 'assets/images/dress_shop.jpg';
     _profilePhotos = ['', '', '', ''];
     _userBio = '登入後編輯個性簽名與個人資料';
     _birthDateText = '--/--';
@@ -344,6 +535,8 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     _recentEventTitle = '';
     _recentEventTime = '';
     _recentEventVenue = '';
+    _recentEventHostImage = '';
+    unawaited(_syncStyleVideoForGender());
   }
 
   Future<bool> _ensureLoggedIn(String message) async {
@@ -359,6 +552,46 @@ class _MyProfileScreenState extends State<MyProfileScreen>
         }
       },
     );
+  }
+
+  Future<void> _syncMembershipAndPointsToSupabase() async {
+    final String uid = _currentUserId;
+    if (uid.isEmpty) return;
+    final int safePoints = _shared.pointsBalance < 0 ? 0 : _shared.pointsBalance;
+    _shared.pointsBalance = safePoints;
+    try {
+      await _supabase.from('profiles').update({
+        'points': safePoints,
+        'monthly_card_days': _shared.monthlyCardDays,
+        'is_monthly_active':
+            _shared.isMonthlyCardActive || _shared.monthlyCardDays > 0,
+      }).eq('id', uid);
+    } catch (e) {
+      debugPrint('❌ [Profile] 同步 profiles 失敗: $e');
+    }
+  }
+
+  Future<void> _recordProfilePurchase({
+    required String itemType,
+    required String itemId,
+    required String itemName,
+    required int pointsCost,
+  }) async {
+    final String uid = _currentUserId;
+    if (uid.isEmpty) return;
+    try {
+      await _supabase.from('purchase_records').insert({
+        'id': 'pr_${DateTime.now().microsecondsSinceEpoch}',
+        'user_id': uid,
+        'item_type': itemType,
+        'item_id': itemId,
+        'item_name': itemName,
+        'points_cost': pointsCost,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    } catch (e) {
+      debugPrint('❌ [Profile] 寫入 purchase_records 失敗: $e');
+    }
   }
 
   bool _isGroupBlockedRow(Map row) {
@@ -391,10 +624,12 @@ class _MyProfileScreenState extends State<MyProfileScreen>
       _recentEventTitle = (first['title'] ?? '').toString();
       _recentEventTime = (first['time'] ?? '').toString();
       _recentEventVenue = (first['venue'] ?? '').toString();
+      _recentEventHostImage = (first['hostImage'] ?? '').toString();
     } else {
       _recentEventTitle = '';
       _recentEventTime = '';
       _recentEventVenue = '';
+      _recentEventHostImage = '';
     }
   }
 
@@ -647,6 +882,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
       duration: const Duration(milliseconds: 10000),
     )..repeat();
     _resetForActiveUserIfNeeded();
+    unawaited(_syncStyleVideoForGender());
     _reloadAllProfileData();
   }
 
@@ -679,7 +915,13 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     if (_isDisposed || !mounted) return;
     if (state == AppLifecycleState.resumed) {
       _resetForActiveUserIfNeeded();
+      unawaited(_syncStyleVideoForGender());
       _reloadAllProfileData(force: true);
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      try {
+        _styleVideoController?.pause();
+      } catch (_) {}
     }
   }
 
@@ -706,6 +948,15 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     _bannerExitController.dispose();
     _tabController.dispose();
     _mbtiFlowController.dispose();
+    final styleCtrl = _styleVideoController;
+    _styleVideoController = null;
+    if (styleCtrl != null) {
+      try {
+        styleCtrl.setVolume(0);
+        styleCtrl.pause();
+        styleCtrl.dispose();
+      } catch (_) {}
+    }
     super.dispose();
   }
 
@@ -1104,42 +1355,23 @@ class _MyProfileScreenState extends State<MyProfileScreen>
         if (data['interest_tags'] is List) {
           _shared.updateUserInterestTags(data['interest_tags'] as List);
         }
-        if (!recentlySyncedCard && data['gift_counts'] is Map) {
-          final Map gc = data['gift_counts'] as Map;
-          for (final asset in _shared.giftAssets) {
-            if (asset is Map) {
-              final String key = (asset['key'] ?? '').toString();
-              final String title = (asset['title'] ?? '').toString();
-              dynamic rawVal = gc[key] ?? gc[title];
-              if (rawVal == null &&
-                  (key == 'monthly_card' ||
-                      title == '搭子月卡' ||
-                      title == 'PULSE月卡')) {
-                rawVal = gc['monthly_card'] ?? gc['PULSE月卡'] ?? gc['搭子月卡'];
-              }
-              if (rawVal is Map) {
-                asset['self'] = (rawVal['self'] as int?) ?? asset['self'] ?? 0;
-                asset['gifted'] =
-                    (rawVal['gifted'] as int?) ?? asset['gifted'] ?? 0;
-              } else if (rawVal is int) {
-                asset['self'] = rawVal;
-                asset['gifted'] = 0;
-              }
-            }
-          }
-        }
+        final String nextGender = (data['gender'] as String?) ?? _gender;
+        final String dbCover = (data['fashion_cover'] ?? '').toString().trim();
         setState(() {
           _nickname = (data['nickname'] as String?)?.trim().isNotEmpty == true
               ? data['nickname'] as String
               : (_shared.currentUserName.isNotEmpty
                   ? _shared.currentUserName
                   : '用戶');
-          _gender = (data['gender'] as String?) ?? _gender;
+          _gender = nextGender;
           _city = (data['city'] as String?) ?? _city;
           _avatarUrl = (data['avatar_url'] as String?) ?? '';
           _dynamicAvatarUrl = (data['dynamic_avatar_url'] as String?) ?? '';
           _activeAvatarType =
               (data['active_avatar_type'] as String?) ?? 'static';
+          if (dbCover.isNotEmpty) {
+            _fashionCoverAsset = dbCover;
+          }
           _profilePhotos = loadedPhotos;
           _birthDateText = _formatShortBirthday(rawBirth);
           if (rawZodiac.isNotEmpty) {
@@ -1152,10 +1384,6 @@ class _MyProfileScreenState extends State<MyProfileScreen>
           if (dbBio.trim().isNotEmpty) {
             _userBio = dbBio;
           }
-          if (data['favorite_gift'] != null) {
-            final String fav = data['favorite_gift'].toString();
-            _shared.favoriteGift = (fav == '搭子月卡') ? 'PULSE月卡' : fav;
-          }
           if (!recentlySyncedCard && data['monthly_card_days'] != null) {
             final int cloudDays = (data['monthly_card_days'] as int?) ?? 0;
             if (cloudDays >= _shared.monthlyCardDays) {
@@ -1164,6 +1392,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
             }
           }
         });
+        unawaited(_syncStyleVideoForGender());
       }
     } catch (e) {
       debugPrint('❌ 讀取個人資料失敗: $e');
@@ -1214,8 +1443,8 @@ class _MyProfileScreenState extends State<MyProfileScreen>
         final String time = (row['start_time'] ?? '').toString();
         final String venue = (row['venue_name'] ?? '').toString();
         final String district = (row['district'] ?? '').toString();
-        final String coverUrl = (row['cover_url'] ?? '').toString();
-        final String videoUrl = (row['video_url'] ?? '').toString();
+        final String coverUrl = (row['cover_url'] ?? '').toString().trim();
+        final String videoUrl = (row['video_url'] ?? '').toString().trim();
         final String combinedTime = '$date $time'.trim();
         final String combinedVenue =
             (venue.isNotEmpty && district.isNotEmpty)
@@ -1239,7 +1468,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
             'roleLabel': '群主',
             'time': combinedTime,
             'venue': combinedVenue,
-            'hostImage': coverUrl.isNotEmpty ? coverUrl : _recentEventHostImage,
+            'hostImage': coverUrl,
             'coverUrl': coverUrl,
             'videoUrl': videoUrl,
             'promoTitle':
@@ -1254,7 +1483,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
             'roleLabel': '群友',
             'time': combinedTime,
             'venue': combinedVenue,
-            'hostImage': coverUrl.isNotEmpty ? coverUrl : _recentEventHostImage,
+            'hostImage': coverUrl,
             'coverUrl': coverUrl,
             'videoUrl': videoUrl,
             'promoTitle':
@@ -1275,10 +1504,12 @@ class _MyProfileScreenState extends State<MyProfileScreen>
             _recentEventTitle = (first['title'] ?? '').toString();
             _recentEventTime = (first['time'] ?? '').toString();
             _recentEventVenue = (first['venue'] ?? '').toString();
+            _recentEventHostImage = (first['hostImage'] ?? '').toString();
           } else {
             _recentEventTitle = '';
             _recentEventTime = '';
             _recentEventVenue = '';
+            _recentEventHostImage = '';
           }
         });
       }
@@ -1303,53 +1534,43 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     }
   }
 
-  Future<void> _updateFavoriteGiftInSupabase(String newGift) async {
-    if (!_isLoggedIn) return;
-    try {
-      await _supabase
-          .from('profiles')
-          .update({'favorite_gift': newGift}).eq('id', _currentUserId);
-    } catch (e) {
-      debugPrint('❌ 更新喜好禮品失敗: $e');
-    }
-  }
-
-  Future<void> _activateMonthlyCardFromProfile() async {
+  Future<void> _activateMonthlyCardFromProfile({int costPoints = 38}) async {
     if (!await _ensureLoggedIn('請先登入或註冊以使用 PULSE月卡')) return;
     if (_isActivatingMonthlyCard || _isDisposed) return;
-    _isActivatingMonthlyCard = true;
-    final bool ok = await _shared.activateMonthlyCardDirectly(addDays: 30);
-    _isActivatingMonthlyCard = false;
-    if (_isDisposed || !mounted) return;
-    if (ok) {
-      _lastMonthlyCardSyncTime = DateTime.now();
-      setState(() {});
+    if (_shared.pointsBalance < costPoints) {
       _showProfileFlyBanner(
-        '已啟用PULSE月卡+30天',
-        accentColor: _neonYellow,
-      );
-    } else {
-      _showProfileFlyBanner(
-        '倉庫無可用PULSE月卡',
+        '點數不足請先充值',
         accentColor: const Color(0xFFFF4B2B),
       );
+      return;
     }
-  }
-
-  int _getMyGiftTotal(String giftTitle) {
-    if (!_isLoggedIn) return 0;
-    final asset = _shared.findAssetByTitle(giftTitle) ??
-        (giftTitle == 'PULSE月卡'
-            ? _shared.findAssetByTitle('搭子月卡')
-            : null);
-    if (asset == null) return 0;
-    final int selfCount = (asset['self'] as int?) ?? 0;
-    final int giftedCount = (asset['gifted'] as int?) ?? 0;
-    return selfCount + giftedCount;
+    _isActivatingMonthlyCard = true;
+    try {
+      _shared.pointsBalance -= costPoints;
+      _shared.monthlyCardDays += 30;
+      _shared.isMonthlyCardActive = _shared.monthlyCardDays > 0;
+      await _syncMembershipAndPointsToSupabase();
+      await _recordProfilePurchase(
+        itemType: 'monthly_card',
+        itemId: 'monthly_card_30d',
+        itemName: 'PULSE 月卡 (+30天)',
+        pointsCost: costPoints,
+      );
+      _lastMonthlyCardSyncTime = DateTime.now();
+      if (!_isDisposed && mounted) {
+        setState(() {});
+        _showProfileFlyBanner(
+          '已啟用PULSE月卡+30天',
+          accentColor: _neonYellow,
+        );
+      }
+    } finally {
+      _isActivatingMonthlyCard = false;
+    }
   }
 
   void _openWalletAndRefresh() async {
-    if (!await _ensureLoggedIn('請先登入或註冊以進入錢包與商店')) return;
+    if (!await _ensureLoggedIn('請先登入或註冊以進入錢包')) return;
     _shared.pushAndRefresh(
       context,
       const WalletScreen(),
@@ -1408,7 +1629,6 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     showDialog(
       context: context,
       builder: (dialogContext) {
-        final int cardTotal = _getMyGiftTotal('PULSE月卡');
         final int currentPoints = _shared.pointsBalance;
         return Dialog(
           backgroundColor: const Color(0xFF0A1422),
@@ -1445,7 +1665,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                       child: Text(
                         alreadyTested
                             ? '已獲得 MBTI 圖標 ($currentMbti) · 是否重新測試？'
-                            : '消耗 $quizPointsCost 點數或一張 PULSE月卡做測試嗎？',
+                            : '消耗 $quizPointsCost 點數進行 MBTI 測試嗎？',
                         style: const TextStyle(
                           color: _neonBlue,
                           fontSize: 15,
@@ -1458,8 +1678,8 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                 const SizedBox(height: 12),
                 Text(
                   alreadyTested
-                      ? '您已完成本次 MBTI 測驗並獲得性格圖標。若要重新測試，請選擇消耗 $quizPointsCost 點數或 1 張 PULSE月卡（目前餘額：$currentPoints 點）：'
-                      : '完成測試將獲得 MBTI 性格圖標。\n請選擇消耗 $quizPointsCost 點數或 1 張 PULSE月卡開始測試（目前餘額：$currentPoints 點）：',
+                      ? '您已完成本次 MBTI 測驗並獲得性格圖標。若要重新測試，請確認消耗 $quizPointsCost 點數（目前餘額：$currentPoints 點）：'
+                      : '完成測試將獲得 MBTI 性格圖標。\n請確認消耗 $quizPointsCost 點數開始測試（目前餘額：$currentPoints 點）：',
                   style: const TextStyle(
                     color: Colors.white70,
                     fontSize: 12.5,
@@ -1477,47 +1697,14 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                           style: TextStyle(
                               color: Colors.white54, fontWeight: _thinWeight)),
                     ),
-                    const SizedBox(width: 6),
-                    OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: _neonYellow),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                      ),
-                      onPressed: () {
-                        final bool usedCard = _shared.consumeCardForSelfUse(
-                                'PULSE月卡',
-                                quantity: 1) ||
-                            _shared.consumeCardForSelfUse('搭子月卡',
-                                quantity: 1);
-                        Navigator.pop(dialogContext);
-                        if (!usedCard) {
-                          _showProfileFlyBanner(
-                            'PULSE月卡不足($cardTotal)',
-                            accentColor: const Color(0xFFFF4B2B),
-                          );
-                          return;
-                        }
-                        setState(() {});
-                        _openMbtiQuizPage();
-                      },
-                      child: Text(
-                        alreadyTested ? 'PULSE月卡重測' : '消耗一張PULSE月卡',
-                        style: const TextStyle(
-                          color: _neonYellow,
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 8),
                     ElevatedButton(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF0A2E42),
                         foregroundColor: _neonBlue,
                         side: const BorderSide(color: _neonBlue),
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 6),
+                            horizontal: 14, vertical: 8),
                       ),
                       onPressed: () async {
                         Navigator.pop(dialogContext);
@@ -1531,7 +1718,15 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                         setState(() {
                           _shared.pointsBalance -= quizPointsCost;
                         });
-                        await _shared.syncGiftCountsToSupabase();
+                        await _syncMembershipAndPointsToSupabase();
+                        await _recordProfilePurchase(
+                          itemType: 'mbti_quiz',
+                          itemId: 'mbti_test',
+                          itemName: alreadyTested
+                              ? 'MBTI 心理測驗（重測）'
+                              : 'MBTI 心理測驗',
+                          pointsCost: quizPointsCost,
+                        );
                         if (!_isDisposed && mounted) {
                           setState(() {});
                           _openMbtiQuizPage();
@@ -1542,7 +1737,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                             ? '扣 $quizPointsCost 點重測'
                             : '扣 $quizPointsCost 點測試',
                         style: const TextStyle(
-                          fontSize: 12,
+                          fontSize: 12.5,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
@@ -1619,45 +1814,6 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                     Colors.transparent,
                   ],
                   stops: const [0.0, 0.35, 0.5, 0.65, 1.0],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _build10sCabinetFlowOverlay() {
-    return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: _mbtiFlowController,
-        builder: (context, child) {
-          final double t = _mbtiFlowController.value;
-          if (t < 0.50 || t > 0.64) return const SizedBox.shrink();
-          final double sweep = ((t - 0.50) / 0.14).clamp(0.0, 1.0);
-          final double bandX = -1.6 + sweep * 3.2;
-          final double edgeFade = sweep < 0.2
-              ? (sweep / 0.2)
-              : (sweep > 0.8 ? ((1.0 - sweep) / 0.2) : 1.0);
-          final double peakAlpha = (0.22 * edgeFade).clamp(0.0, 0.26);
-          return IgnorePointer(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment(bandX - 0.5, -0.9),
-                    end: Alignment(bandX + 0.5, 0.9),
-                    colors: [
-                      Colors.transparent,
-                      const Color(0xFFFFD700).withValues(alpha: peakAlpha * 0.4),
-                      const Color(0xFF88F8FF).withValues(alpha: peakAlpha),
-                      _neonBlue.withValues(alpha: peakAlpha * 0.4),
-                      Colors.transparent,
-                    ],
-                    stops: const [0.0, 0.35, 0.5, 0.65, 1.0],
-                  ),
                 ),
               ),
             ),
@@ -1904,211 +2060,110 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     );
   }
 
-  void _showFavoriteGiftSettingDialog() async {
-    if (!await _ensureLoggedIn('請先登入或註冊以設置喜好項目')) return;
-    final giftOptions = [
-      '無需求',
-      'PULSE月卡',
-      '廣告卡',
-      '奶茶卡',
-      '外賣卡',
-      '名錶卡',
-      '超跑卡',
-      '手袋卡',
-    ];
-    showDialog(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          return AlertDialog(
-            backgroundColor: const Color(0xFF1E1E26),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            title: const Text(
-              '設置加好友喜好項目',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 16,
-                fontWeight: _thinWeight,
-              ),
-            ),
-            content: SizedBox(
-              width: double.maxFinite,
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text(
-                      '當其他用戶申請成為好友時，需依設置奉上指定禮品。\n接受申請後方能入帳，PULSE月卡及廣告卡可在平台使用。',
-                      style: TextStyle(
-                        color: Colors.white70,
-                        fontSize: 11.5,
-                        height: 1.5,
-                        fontWeight: _thinWeight,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    const Divider(color: Colors.white12, height: 1),
-                    const SizedBox(height: 8),
-                    for (var option in giftOptions)
-                      RadioListTile<String>(
-                        title: Text(
-                          option,
-                          style: TextStyle(
-                            color: _shared.favoriteGift == option
-                                ? const Color(0xFFFF4B2B)
-                                : Colors.white,
-                            fontSize: 13,
-                            fontWeight: _thinWeight,
-                          ),
-                        ),
-                        value: option,
-                        groupValue: _shared.favoriteGift,
-                        activeColor: const Color(0xFFFF4B2B),
-                        dense: true,
-                        onChanged: (value) {
-                          if (value == null) return;
-                          setDialogState(() => _shared.favoriteGift = value);
-                          setState(() => _shared.favoriteGift = value);
-                          _updateFavoriteGiftInSupabase(value);
-                        },
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text(
-                  '完成',
-                  style: TextStyle(
-                    color: Color(0xFFFF4B2B),
-                    fontWeight: _thinWeight,
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
   void _showMonthlyCardInfoDialog() async {
     if (!await _ensureLoggedIn('請先登入或註冊以查看 PULSE月卡權益')) return;
     showDialog(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, dialogSetState) {
-          final monthlyAsset = _shared.findAssetByTitle('PULSE月卡') ??
-              _shared.findAssetByTitle('搭子月卡');
-          final int selfCount = (monthlyAsset?['self'] as int?) ?? 0;
-          final int giftedCount = (monthlyAsset?['gifted'] as int?) ?? 0;
-          final int totalAvailable = selfCount + giftedCount;
-          final bool canActivateCard = totalAvailable > 0;
-          return AlertDialog(
-            backgroundColor: const Color(0xFF1E1E26),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            title: const Row(
-              children: [
-                Icon(Icons.card_membership,
-                    color: Color(0xFFFFD700), size: 22),
-                SizedBox(width: 8),
-                Text(
-                  '尊貴 PULSE月卡會員權益',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: _thinWeight,
-                  ),
+      builder: (dialogContext) {
+        final bool hasEnoughPoints = _shared.pointsBalance >= 38;
+        return AlertDialog(
+          backgroundColor: const Color(0xFF1E1E26),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          title: const Row(
+            children: [
+              Icon(Icons.card_membership, color: Color(0xFFFFD700), size: 22),
+              SizedBox(width: 8),
+              Text(
+                '尊貴 PULSE月卡會員權益',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: _thinWeight,
                 ),
-              ],
-            ),
-            content: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '您的 PULSE月卡目前剩餘：${_shared.monthlyCardDays} 天',
-                  style: const TextStyle(
-                    color: Color(0xFFFFD700),
-                    fontSize: 13,
-                    fontWeight: _thinWeight,
-                  ),
+              ),
+            ],
+          ),
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '您的 PULSE月卡目前剩餘：${_shared.monthlyCardDays} 天',
+                style: const TextStyle(
+                  color: Color(0xFFFFD700),
+                  fontSize: 13,
+                  fontWeight: _thinWeight,
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  '倉庫可用道具：$totalAvailable 張 (受贈 $giftedCount + 自充 $selfCount)',
-                  style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 11.5,
-                      fontWeight: _thinWeight),
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  '✨ PULSE月卡專屬權益：',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 12,
-                    fontWeight: _thinWeight,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  '• 可添加好友上限：5 - 6 人\n• 可關注上限：30 - 100 人\n• 可同時發布活動：1 - 3 個\n• 可同時加入活動：2 - 6 個\n• 主頁相片上傳：2 - 4 張\n• 解鎖動態頭像（2~3秒循環）',
-                  style: TextStyle(
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '目前點數餘額：${_shared.pointsBalance} 點（續期 30 天需 38 點）',
+                style: const TextStyle(
                     color: Colors.white70,
                     fontSize: 11.5,
-                    height: 1.5,
-                    fontWeight: _thinWeight,
-                  ),
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('關閉',
-                    style: TextStyle(
-                        color: Colors.white54, fontWeight: _thinWeight)),
+                    fontWeight: _thinWeight),
               ),
-              if (canActivateCard)
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFFFD200)),
-                  onPressed: () async {
-                    Navigator.pop(dialogContext);
-                    await _activateMonthlyCardFromProfile();
-                  },
-                  child: const Text(
-                    '啟用 PULSE月卡 (+30天)',
-                    style:
-                        TextStyle(color: Colors.black, fontWeight: _thinWeight),
-                  ),
-                )
-              else
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFFF4B2B)),
-                  onPressed: () {
-                    Navigator.pop(dialogContext);
-                    _openWalletAndRefresh();
-                  },
-                  child: const Text(
-                    '前往錢包購買',
-                    style:
-                        TextStyle(color: Colors.white, fontWeight: _thinWeight),
-                  ),
+              const SizedBox(height: 12),
+              const Text(
+                '✨ PULSE月卡專屬權益：',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: _thinWeight,
                 ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                '• 可添加好友上限：5 - 6 人\n• 可關注上限：30 - 100 人\n• 可同時發布活動：1 - 3 個\n• 可同時加入活動：2 - 6 個\n• 主頁相片上傳：2 - 4 張\n• 解鎖動態頭像（2~3秒循環）',
+                style: TextStyle(
+                  color: Colors.white70,
+                  fontSize: 11.5,
+                  height: 1.5,
+                  fontWeight: _thinWeight,
+                ),
+              ),
             ],
-          );
-        },
-      ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('關閉',
+                  style: TextStyle(
+                      color: Colors.white54, fontWeight: _thinWeight)),
+            ),
+            if (hasEnoughPoints)
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFFD200)),
+                onPressed: () async {
+                  Navigator.pop(dialogContext);
+                  await _activateMonthlyCardFromProfile(costPoints: 38);
+                },
+                child: const Text(
+                  '38 點啟用 (+30天)',
+                  style:
+                      TextStyle(color: Colors.black, fontWeight: _thinWeight),
+                ),
+              )
+            else
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFF4B2B)),
+                onPressed: () {
+                  Navigator.pop(dialogContext);
+                  _openWalletAndRefresh();
+                },
+                child: const Text(
+                  '前往錢包充值',
+                  style:
+                      TextStyle(color: Colors.white, fontWeight: _thinWeight),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 
@@ -2117,27 +2172,6 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     setState(() => _isDeletingAccount = true);
     final String cleanUid = uid.trim();
     try {
-      try {
-        await _supabase
-            .from('friend_relations')
-            .delete()
-            .or('from_user_id.eq.$cleanUid,to_user_id.eq.$cleanUid');
-      } catch (_) {}
-      try {
-        await _supabase.from('post_likes').delete().eq('user_id', cleanUid);
-      } catch (_) {}
-      try {
-        await _supabase.from('post_comments').delete().eq('user_id', cleanUid);
-      } catch (_) {}
-      try {
-        await _supabase.from('group_bookmarks').delete().eq('user_id', cleanUid);
-      } catch (_) {}
-      try {
-        await _supabase.from('posts').delete().eq('user_id', cleanUid);
-      } catch (_) {}
-      try {
-        await _supabase.from('groups').delete().eq('creator_id', cleanUid);
-      } catch (_) {}
       await _supabase.from('profiles').delete().eq('id', cleanUid);
       _shared.switchUserCleanRelationCache('', newName: '遊客');
       _lastLoadedUserId = '';
@@ -2202,7 +2236,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '帳號「$uid」刪除後，您的個人資料、照片、好友名單、組局紀錄及所有雲端資料將被永久清除且無法復原。',
+                    '確定要刪除帳號「$uid」嗎？此操作無法復原。',
                     style: const TextStyle(
                       color: Colors.white70,
                       fontSize: 12.5,
@@ -2369,83 +2403,96 @@ class _MyProfileScreenState extends State<MyProfileScreen>
               ),
             ),
             const SizedBox(height: 16),
-            ListTile(
-              leading: const Icon(Icons.person_outline, color: Colors.white70),
-              title: const Text('帳號與隱私權限',
-                  style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 13,
-                      fontWeight: _thinWeight)),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                _shared.pushAndRefresh(
-                  context,
-                  const PrivacySettingsScreen(),
-                  onReturned: () {
-                    if (!_isDisposed && mounted) setState(() {});
-                  },
-                );
-              },
+            Material(
+              color: Colors.transparent,
+              child: ListTile(
+                leading:
+                    const Icon(Icons.person_outline, color: Colors.white70),
+                title: const Text('帳號與隱私權限',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: _thinWeight)),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _shared.pushAndRefresh(
+                    context,
+                    const PrivacySettingsScreen(),
+                    onReturned: () {
+                      if (!_isDisposed && mounted) setState(() {});
+                    },
+                  );
+                },
+              ),
             ),
-            ListTile(
-              leading: const Icon(Icons.block, color: Colors.white70),
-              title: const Text('黑名單管理',
-                  style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 13,
-                      fontWeight: _thinWeight)),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (context) => const BlacklistScreen()),
-                );
-              },
+            Material(
+              color: Colors.transparent,
+              child: ListTile(
+                leading: const Icon(Icons.block, color: Colors.white70),
+                title: const Text('黑名單管理',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: _thinWeight)),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (context) => const BlacklistScreen()),
+                  );
+                },
+              ),
             ),
             const Divider(color: Colors.white12),
-            ListTile(
-              leading: const Icon(Icons.logout, color: Color(0xFFFF4B2B)),
-              title: const Text(
-                '登出帳號',
-                style: TextStyle(
-                  color: Color(0xFFFF4B2B),
-                  fontSize: 13,
-                  fontWeight: _thinWeight,
+            Material(
+              color: Colors.transparent,
+              child: ListTile(
+                leading: const Icon(Icons.logout, color: Color(0xFFFF4B2B)),
+                title: const Text(
+                  '登出帳號',
+                  style: TextStyle(
+                    color: Color(0xFFFF4B2B),
+                    fontSize: 13,
+                    fontWeight: _thinWeight,
+                  ),
                 ),
+                onTap: () async {
+                  Navigator.pop(sheetContext);
+                  _shared.switchUserCleanRelationCache('', newName: '遊客');
+                  _lastLoadedUserId = '';
+                  _clearGuestProfileState();
+                  try {
+                    await _supabase.auth.signOut();
+                  } catch (_) {}
+                  if (_isDisposed || !mounted) return;
+                  Navigator.of(context).pushAndRemoveUntil(
+                    MaterialPageRoute(builder: (context) => const AuthScreen()),
+                    (route) => false,
+                  );
+                },
               ),
-              onTap: () async {
-                Navigator.pop(sheetContext);
-                _shared.switchUserCleanRelationCache('', newName: '遊客');
-                _lastLoadedUserId = '';
-                _clearGuestProfileState();
-                try {
-                  await _supabase.auth.signOut();
-                } catch (_) {}
-                if (_isDisposed || !mounted) return;
-                Navigator.of(context).pushAndRemoveUntil(
-                  MaterialPageRoute(builder: (context) => const AuthScreen()),
-                  (route) => false,
-                );
-              },
             ),
-            ListTile(
-              leading: const Icon(Icons.delete_forever_rounded,
-                  color: Colors.redAccent),
-              title: const Text(
-                '刪除帳戶 (需驗證密碼)',
-                style: TextStyle(
-                  color: Colors.redAccent,
-                  fontSize: 13,
-                  fontWeight: _thinWeight,
+            Material(
+              color: Colors.transparent,
+              child: ListTile(
+                leading: const Icon(Icons.delete_forever_rounded,
+                    color: Colors.redAccent),
+                title: const Text(
+                  '刪除帳戶 (需驗證密碼)',
+                  style: TextStyle(
+                    color: Colors.redAccent,
+                    fontSize: 13,
+                    fontWeight: _thinWeight,
+                  ),
                 ),
+                onTap: _isDeletingAccount
+                    ? null
+                    : () {
+                        Navigator.pop(sheetContext);
+                        _confirmDeleteAccountDialog();
+                      },
               ),
-              onTap: _isDeletingAccount
-                  ? null
-                  : () {
-                      Navigator.pop(sheetContext);
-                      _confirmDeleteAccountDialog();
-                    },
             ),
           ],
         ),
@@ -2510,25 +2557,152 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     ).whenComplete(safeDispose);
   }
 
+  Widget _buildRightFashionCoverSlot() {
+    final String coverAsset = _fashionCoverAsset.trim().isNotEmpty
+        ? _fashionCoverAsset.trim()
+        : 'assets/images/dress_shop.jpg';
+    return Container(
+      height: 412,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: Colors.black,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _neonBlue.withValues(alpha: 0.28)),
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Image.asset(
+            coverAsset,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => Container(
+              color: const Color(0xFF0A0F1D),
+              alignment: Alignment.center,
+              child: const Text(
+                '時尚封面',
+                style: TextStyle(
+                  color: Colors.white54,
+                  fontSize: 14,
+                  fontWeight: _thinWeight,
+                ),
+              ),
+            ),
+          ),
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.72),
+                    Colors.black.withValues(alpha: 0.10),
+                    Colors.black.withValues(alpha: 0.76),
+                  ],
+                  stops: const [0.0, 0.5, 1.0],
+                ),
+              ),
+            ),
+          ),
+          Align(
+            alignment: Alignment.topCenter,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 12, left: 8, right: 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '時尚封面',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w400,
+                      letterSpacing: 1.0,
+                      shadows: [
+                        Shadow(
+                          color: _neonBlue.withValues(alpha: 0.85),
+                          blurRadius: 10,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  GestureDetector(
+                    onTap: _isSavingFashionCover
+                        ? null
+                        : _openFashionCoverPickerDialog,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0A2E42).withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: _neonBlue.withValues(alpha: 0.85),
+                          width: 1.0,
+                        ),
+                      ),
+                      child: Text(
+                        _isSavingFashionCover ? '儲存中...' : '換風格',
+                        style: const TextStyle(
+                          color: _neonBlue,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w400,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12, left: 8, right: 8),
+              child: GestureDetector(
+                onTap: _openWalletAndRefresh,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.78),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: _neonYellow.withValues(alpha: 0.8),
+                      width: 0.9,
+                    ),
+                  ),
+                  child: const Text(
+                    '進入錢包',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: _neonYellow,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w400,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     _resetForActiveUserIfNeeded();
     const Color darkBg = Colors.black;
     const Color cardBg = Color(0xFF1E1E26);
-    final int passCount = _getMyGiftTotal('PULSE月卡');
-    final int adCount = _getMyGiftTotal('廣告卡');
-    final int teaCount = _getMyGiftTotal('奶茶卡');
-    final int deliveryCount = _getMyGiftTotal('外賣卡');
-    final int watchCount = _getMyGiftTotal('名錶卡');
-    final int carCount = _getMyGiftTotal('超跑卡');
-    final int bagCount = _getMyGiftTotal('手袋卡');
     final bool isMale = _gender == '男';
     final bool photoUnlocked = _isLoggedIn && _shared.isMonthlyCardActive;
     final String displayAvatarUrl = _resolveProfileDisplayImageUrl();
     final String currentMbti = _isLoggedIn ? _shared.userMbti.trim() : '';
     final List dynamicInterestCategories = _buildUserCategorizedInterests();
     final Color activeTabColor = _currentTabNeonColor();
-
     return DefaultTextStyle.merge(
       style: const TextStyle(fontWeight: _thinWeight),
       child: Scaffold(
@@ -2552,7 +2726,8 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                               Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                    builder: (context) => const EditAvatarScreen()),
+                                    builder: (context) =>
+                                        const EditAvatarScreen()),
                               ).then((_) {
                                 if (!_isDisposed && mounted) {
                                   _loadProfileFromSupabase();
@@ -2566,7 +2741,8 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                                   radius: 30,
                                   backgroundColor: const Color(0xFF2C2C38),
                                   backgroundImage: displayAvatarUrl.isNotEmpty
-                                      ? CachedNetworkImageProvider(displayAvatarUrl)
+                                      ? CachedNetworkImageProvider(
+                                          displayAvatarUrl)
                                       : null,
                                   child: displayAvatarUrl.isEmpty
                                       ? const Icon(Icons.person,
@@ -2644,7 +2820,8 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
-                                mainAxisAlignment: MainAxisAlignment.start,
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
                                 children: [
                                   Text('關注\n$_followingCount',
                                       style: const TextStyle(
@@ -2653,7 +2830,6 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                                           height: 1.3,
                                           fontWeight: _thinWeight),
                                       textAlign: TextAlign.center),
-                                  const SizedBox(width: 20),
                                   Text('好友\n$_friendsCount',
                                       style: const TextStyle(
                                           color: _neonBlue,
@@ -2661,7 +2837,6 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                                           height: 1.3,
                                           fontWeight: _thinWeight),
                                       textAlign: TextAlign.center),
-                                  const SizedBox(width: 20),
                                   Text('粉絲\n$_followersCount',
                                       style: const TextStyle(
                                           color: _neonBlue,
@@ -2669,7 +2844,6 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                                           height: 1.3,
                                           fontWeight: _thinWeight),
                                       textAlign: TextAlign.center),
-                                  const SizedBox(width: 20),
                                   Tooltip(
                                     message: '自己發起且進行中的組局數量',
                                     padding: const EdgeInsets.symmetric(
@@ -2696,7 +2870,6 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(width: 20),
                                   Tooltip(
                                     message: '已加入且進行中的組局數量',
                                     padding: const EdgeInsets.symmetric(
@@ -2729,34 +2902,46 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                               Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  SizedBox(
-                                    width: 90,
+                                  Expanded(
+                                    flex: 42,
                                     child: Column(
                                       children: [
                                         Row(
                                           children: [
-                                            _buildPhotoSlot(cardBg, 0, true),
-                                            const SizedBox(width: 6),
-                                            _buildPhotoSlot(cardBg, 1, true),
+                                            Expanded(
+                                              child: _buildPhotoSlot(
+                                                  cardBg, 0, true),
+                                            ),
+                                            const SizedBox(width: 5),
+                                            Expanded(
+                                              child: _buildPhotoSlot(
+                                                  cardBg, 1, true),
+                                            ),
                                           ],
                                         ),
-                                        const SizedBox(height: 6),
+                                        const SizedBox(height: 5),
                                         Row(
                                           children: [
-                                            _buildPhotoSlot(
-                                                cardBg, 2, photoUnlocked),
-                                            const SizedBox(width: 6),
-                                            _buildPhotoSlot(
-                                                cardBg, 3, photoUnlocked),
+                                            Expanded(
+                                              child: _buildPhotoSlot(
+                                                  cardBg, 2, photoUnlocked),
+                                            ),
+                                            const SizedBox(width: 5),
+                                            Expanded(
+                                              child: _buildPhotoSlot(
+                                                  cardBg, 3, photoUnlocked),
+                                            ),
                                           ],
                                         ),
                                       ],
                                     ),
                                   ),
-                                  const SizedBox(width: 10),
+                                  const SizedBox(width: 8),
                                   Expanded(
+                                    flex: 58,
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         GestureDetector(
                                           onTap: _showEditBioDialog,
@@ -2772,65 +2957,75 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                                             ),
                                           ),
                                         ),
-                                        const SizedBox(height: 8),
+                                        const SizedBox(height: 6),
                                         GestureDetector(
                                           onTap: _showMonthlyCardInfoDialog,
-                                          child: Row(
-                                            children: [
-                                              const Text(
-                                                'PULSE月卡還剩 ',
-                                                style: TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 12,
-                                                  fontWeight: _thinWeight,
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: Alignment.centerLeft,
+                                            child: Row(
+                                              children: [
+                                                const Text(
+                                                  'PULSE月卡還剩 ',
+                                                  style: TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 11.5,
+                                                    fontWeight: _thinWeight,
+                                                  ),
                                                 ),
-                                              ),
-                                              Text(
-                                                '${_isLoggedIn ? _shared.monthlyCardDays : 0}',
-                                                style: const TextStyle(
-                                                  color: Color(0xFFFFD700),
-                                                  fontSize: 13,
-                                                  fontWeight: _thinWeight,
+                                                Text(
+                                                  '${_isLoggedIn ? _shared.monthlyCardDays : 0}',
+                                                  style: const TextStyle(
+                                                    color: Color(0xFFFFD700),
+                                                    fontSize: 12.5,
+                                                    fontWeight: _thinWeight,
+                                                  ),
                                                 ),
-                                              ),
-                                              const Text(
-                                                ' 天',
-                                                style: TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 12,
-                                                  fontWeight: _thinWeight,
+                                                const Text(
+                                                  ' 天',
+                                                  style: TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 11.5,
+                                                    fontWeight: _thinWeight,
+                                                  ),
                                                 ),
-                                              ),
-                                            ],
+                                              ],
+                                            ),
                                           ),
                                         ),
-                                        const SizedBox(height: 8),
+                                        const SizedBox(height: 6),
                                         Text(
                                           '出生日期 : $_birthDateText',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
                                               color: Colors.white70,
-                                              fontSize: 11,
+                                              fontSize: 10.5,
                                               fontWeight: _thinWeight),
                                         ),
                                         const SizedBox(height: 3),
-                                        Row(
-                                          children: [
-                                            Text(
-                                              '星座 : $_zodiacText',
-                                              style: const TextStyle(
-                                                  color: Colors.white70,
-                                                  fontSize: 11,
-                                                  fontWeight: _thinWeight),
-                                            ),
-                                            const SizedBox(width: 14),
-                                            Text(
-                                              '生肖 : $_chineseZodiacText',
-                                              style: const TextStyle(
-                                                  color: Colors.white70,
-                                                  fontSize: 11,
-                                                  fontWeight: _thinWeight),
-                                            ),
-                                          ],
+                                        FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          alignment: Alignment.centerLeft,
+                                          child: Row(
+                                            children: [
+                                              Text(
+                                                '星座 : $_zodiacText',
+                                                style: const TextStyle(
+                                                    color: Colors.white70,
+                                                    fontSize: 10.5,
+                                                    fontWeight: _thinWeight),
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Text(
+                                                '生肖 : $_chineseZodiacText',
+                                                style: const TextStyle(
+                                                    color: Colors.white70,
+                                                    fontSize: 10.5,
+                                                    fontWeight: _thinWeight),
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -2868,16 +3063,18 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                                                       gaplessPlayback: true,
                                                       errorBuilder: (_, __, ___) =>
                                                           Container(
-                                                        alignment: Alignment.center,
-                                                        color:
-                                                            const Color(0xFF141A29),
+                                                        alignment:
+                                                            Alignment.center,
+                                                        color: const Color(
+                                                            0xFF141A29),
                                                         child: const Text(
                                                           '✨ 探索你的 16 型人格地圖\n(點擊進入測驗)',
                                                           textAlign:
                                                               TextAlign.center,
                                                           style: TextStyle(
                                                             color: _neonBlue,
-                                                            fontWeight: _thinWeight,
+                                                            fontWeight:
+                                                                _thinWeight,
                                                           ),
                                                         ),
                                                       ),
@@ -2889,7 +3086,8 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                                             : Stack(
                                                 fit: StackFit.expand,
                                                 children: [
-                                                  _buildSingleMbtiImage(currentMbti),
+                                                  _buildSingleMbtiImage(
+                                                      currentMbti),
                                                   _build10sMbtiFlowOverlay(),
                                                 ],
                                               ),
@@ -2903,7 +3101,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                                     decoration: BoxDecoration(
                                       color: const Color(0xFF1E1E26),
                                       borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(color: _neonBlue),
+                                      border: Border.all(color: Colors.white24),
                                     ),
                                     textStyle: const TextStyle(
                                         color: Colors.white,
@@ -2961,120 +3159,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                         const SizedBox(width: 10),
                         Expanded(
                           flex: 4,
-                          child: RepaintBoundary(
-                            child: GestureDetector(
-                              onTap: _openWalletAndRefresh,
-                              child: Container(
-                                height: 412,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(14),
-                                  image: const DecorationImage(
-                                    image: AssetImage(
-                                        'assets/images/gift/Gift_seven.png'),
-                                    fit: BoxFit.cover,
-                                  ),
-                                ),
-                                child: LayoutBuilder(
-                                  builder: (context, constraints) {
-                                    final double w = constraints.maxWidth;
-                                    final double h = constraints.maxHeight;
-                                    return Stack(
-                                      children: [
-                                        Positioned(
-                                          top: 8,
-                                          left: 10,
-                                          right: 8,
-                                          child: GestureDetector(
-                                            onTap: _showFavoriteGiftSettingDialog,
-                                            child: Row(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment.spaceBetween,
-                                              children: [
-                                                Expanded(
-                                                  child: Text(
-                                                    ' 喜好項目: ${_isLoggedIn ? _shared.favoriteGift : '無需求'}',
-                                                    style: const TextStyle(
-                                                      color: Colors.white,
-                                                      fontSize: 10,
-                                                      fontWeight: _thinWeight,
-                                                    ),
-                                                    overflow: TextOverflow.ellipsis,
-                                                  ),
-                                                ),
-                                                const Icon(
-                                                  Icons.help_outline,
-                                                  color: Colors.white70,
-                                                  size: 13,
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                        Positioned(
-                                          top: h * 0.24,
-                                          left: w * 0.22,
-                                          child: _giftCountText('$passCount'),
-                                        ),
-                                        Positioned(
-                                          top: h * 0.24,
-                                          right: w * 0.22,
-                                          child: _giftCountText('$adCount'),
-                                        ),
-                                        Positioned(
-                                          top: h * 0.45,
-                                          left: w * 0.22,
-                                          child: _giftCountText('$teaCount'),
-                                        ),
-                                        Positioned(
-                                          top: h * 0.45,
-                                          right: w * 0.22,
-                                          child: _giftCountText('$deliveryCount'),
-                                        ),
-                                        Positioned(
-                                          top: h * 0.655,
-                                          left: w * 0.22,
-                                          child: _giftCountText('$watchCount'),
-                                        ),
-                                        Positioned(
-                                          top: h * 0.655,
-                                          right: w * 0.22,
-                                          child: _giftCountText('$carCount'),
-                                        ),
-                                        Positioned(
-                                          top: h * 0.89,
-                                          left: w * 0.22,
-                                          child: _giftCountText('$bagCount'),
-                                        ),
-                                        Positioned(
-                                          bottom: 8,
-                                          right: 8,
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(
-                                                horizontal: 7, vertical: 3),
-                                            decoration: BoxDecoration(
-                                              color: Colors.black
-                                                  .withValues(alpha: 0.6),
-                                              borderRadius: BorderRadius.circular(6),
-                                            ),
-                                            child: const Text(
-                                              '進入商店',
-                                              style: TextStyle(
-                                                  color: Colors.white70,
-                                                  fontSize: 9.5,
-                                                  fontWeight: _thinWeight),
-                                            ),
-                                          ),
-                                        ),
-                                        Positioned.fill(
-                                          child: _build10sCabinetFlowOverlay(),
-                                        ),
-                                      ],
-                                    );
-                                  },
-                                ),
-                              ),
-                            ),
-                          ),
+                          child: _buildRightFashionCoverSlot(),
                         ),
                       ],
                     ),
@@ -3110,7 +3195,8 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                         decoration: BoxDecoration(
                           color: cardBg,
                           borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: _neonBlue.withValues(alpha: 0.3)),
+                          border: Border.all(
+                              color: _neonBlue.withValues(alpha: 0.3)),
                         ),
                         child: Column(
                           children: [
@@ -3162,58 +3248,48 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     return RepaintBoundary(
       child: GestureDetector(
         onTap: () => _onTapPhotoSlot(slotIndex),
-        child: Container(
-          width: 42,
-          height: 42,
-          decoration: BoxDecoration(
-            color: isUnlocked ? cardBg : Colors.black38,
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-              color: isUnlocked ? Colors.white10 : Colors.white12,
+        child: AspectRatio(
+          aspectRatio: 1.0,
+          child: Container(
+            decoration: BoxDecoration(
+              color: isUnlocked ? cardBg : Colors.black38,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: isUnlocked ? Colors.white10 : Colors.white12,
+              ),
             ),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: hasPhoto
-              ? CachedNetworkImage(
-                  imageUrl: photoUrl,
-                  fit: BoxFit.cover,
-                  memCacheWidth: 160,
-                  memCacheHeight: 160,
-                  fadeInDuration: Duration.zero,
-                  fadeOutDuration: Duration.zero,
-                  placeholder: (_, __) => const Center(
-                    child: SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.5,
-                        color: _neonBlue,
+            clipBehavior: Clip.antiAlias,
+            child: hasPhoto
+                ? CachedNetworkImage(
+                    imageUrl: photoUrl,
+                    fit: BoxFit.cover,
+                    memCacheWidth: 160,
+                    memCacheHeight: 160,
+                    fadeInDuration: Duration.zero,
+                    fadeOutDuration: Duration.zero,
+                    placeholder: (_, __) => const Center(
+                      child: SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.5,
+                          color: _neonBlue,
+                        ),
                       ),
                     ),
-                  ),
-                  errorWidget: (_, __, ___) => const Icon(
-                    Icons.broken_image_outlined,
+                    errorWidget: (_, __, ___) => const Icon(
+                      Icons.broken_image_outlined,
+                      color: Colors.white38,
+                      size: 16,
+                    ),
+                  )
+                : Icon(
+                    isUnlocked ? Icons.image_outlined : Icons.lock_rounded,
                     color: Colors.white38,
                     size: 16,
                   ),
-                )
-              : Icon(
-                  isUnlocked ? Icons.image_outlined : Icons.lock_rounded,
-                  color: Colors.white38,
-                  size: 16,
-                ),
+          ),
         ),
-      ),
-    );
-  }
-
-  Widget _giftCountText(String value) {
-    return Text(
-      value,
-      style: const TextStyle(
-        color: Colors.white,
-        fontSize: 11,
-        fontWeight: _thinWeight,
       ),
     );
   }

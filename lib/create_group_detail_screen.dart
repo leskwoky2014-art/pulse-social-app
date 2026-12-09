@@ -17,6 +17,7 @@ class CreateGroupDetailScreen extends StatefulWidget {
   final String categoryTitle;
   final String subCategoryTitle;
   final String subCategoryIcon;
+
   const CreateGroupDetailScreen({
     super.key,
     required this.selectedDate,
@@ -26,6 +27,7 @@ class CreateGroupDetailScreen extends StatefulWidget {
     required this.subCategoryTitle,
     required this.subCategoryIcon,
   });
+
   @override
   State<CreateGroupDetailScreen> createState() => _CreateGroupDetailScreenState();
 }
@@ -48,18 +50,22 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
     '洗錢',
     '假證',
   ];
+
   final SupabaseClient _supabase = Supabase.instance.client;
   final AppSharedState _shared = AppSharedState.instance;
   final ImagePicker _picker = ImagePicker();
+
   String get _currentUserId => _shared.resolveActiveUserIdentity().trim();
   bool _isFinalStep = false;
   bool _isPublishing = false;
+
   final TextEditingController _groupNameController = TextEditingController();
   final TextEditingController _venueNameController = TextEditingController();
   final TextEditingController _addressController = TextEditingController();
   final TextEditingController _startTimeController =
       TextEditingController(text: '20:00');
   final TextEditingController _endTimeController = TextEditingController();
+
   int _maxMembers = 53;
   RangeValues _ageRange = const RangeValues(18, 80);
   String _feeType = 'AA';
@@ -67,16 +73,19 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
   bool _needApproval = true;
   bool _lockScanCheckIn = true;
   final TextEditingController _remarkController = TextEditingController();
+
   XFile? _pickedCoverFile;
   String _pickedCoverPath = '';
   String _pickedCoverName = '';
   Uint8List? _pickedCoverBytes;
   double _coverScale = 1.0;
   Offset _coverOffset = Offset.zero;
+
   XFile? _pickedVideoFile;
   String _pickedVideoName = '';
   double _videoScale = 1.0;
   Offset _videoOffset = Offset.zero;
+
   @override
   void dispose() {
     _groupNameController.dispose();
@@ -530,7 +539,6 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
           'recipient_id': groupId,
           'message': '歡迎加入群組',
           'msg_type': 'text',
-          'gift_name': '',
           'read_by': const <String>[],
           'created_at': DateTime.now().toUtc().toIso8601String(),
         });
@@ -954,6 +962,7 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
         : _startTimeController.text.trim();
     final bool hasCover = _pickedCoverFile != null;
     final bool hasVideo = _pickedVideoFile != null;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1426,7 +1435,7 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '開局鎖定簽到解鎖禮物',
+                      '開局鎖定簽到',
                       style: TextStyle(
                         color: Colors.white,
                         fontSize: 14,
@@ -1435,7 +1444,7 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
                     ),
                     SizedBox(height: 2),
                     Text(
-                      '活動開始後強制鎖定，防止假人白白騙取群內禮物',
+                      '活動開始後啟用現場簽到驗證機制',
                       style: TextStyle(
                         color: Colors.white54,
                         fontSize: 11,
@@ -1559,6 +1568,7 @@ class _TechActionButton extends StatefulWidget {
   final int flowSeconds;
   final VoidCallback onConfirmed;
   final Widget child;
+
   const _TechActionButton({
     required this.height,
     this.isPrimary = true,
@@ -1566,6 +1576,7 @@ class _TechActionButton extends StatefulWidget {
     required this.onConfirmed,
     required this.child,
   });
+
   @override
   State<_TechActionButton> createState() => _TechActionButtonState();
 }
@@ -1576,6 +1587,7 @@ class _TechActionButtonState extends State<_TechActionButton>
   late final Animation<double> _lampPulse;
   late final AnimationController _flowController;
   bool _isTriggering = false;
+
   @override
   void initState() {
     super.initState();
@@ -1622,6 +1634,7 @@ class _TechActionButtonState extends State<_TechActionButton>
     final List<Color> bgColors = widget.isPrimary
         ? const [Color(0xFF102A38), Color(0xFF0B1924)]
         : const [Color(0xFF161B26), Color(0xFF0E121B)];
+
     return GestureDetector(
       onTap: _handleTap,
       child: SizedBox(

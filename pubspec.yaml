@@ -30,11 +30,14 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/
+    - assets/images/emjio/
+    - assets/images/emjio/GG/
+    - assets/images/emjio/01-doll/
+    - assets/images/emjio/02-doll_text/
     - assets/images/entertainment/
     - assets/images/festival/
     - assets/images/first_emoti/
     - assets/images/food/
-    - assets/images/gift/
     - assets/images/leisure/
     - assets/images/MBTI/
     - assets/images/party/

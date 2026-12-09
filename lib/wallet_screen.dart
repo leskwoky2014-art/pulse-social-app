@@ -1,14 +1,13 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_shared_state.dart';
 
 class WalletScreen extends StatefulWidget {
   const WalletScreen({super.key});
+
   @override
   State<WalletScreen> createState() => _WalletScreenState();
 }
@@ -23,11 +22,12 @@ class _WalletScreenState extends State<WalletScreen>
   static const int _maxBannerLineChars = 13;
 
   final AppSharedState _shared = AppSharedState.instance;
+  final SupabaseClient _supabase = Supabase.instance.client;
   final InAppPurchase _iap = InAppPurchase.instance;
 
   bool _isProcessingPurchase = false;
-  bool _isScanningGifts = false;
   bool _storeAvailable = false;
+  bool _isLoadingRecords = false;
   Map<String, ProductDetails> _productMap = {};
   StreamSubscription<List<PurchaseDetails>>? _purchaseSub;
 
@@ -40,6 +40,8 @@ class _WalletScreenState extends State<WalletScreen>
   Color _bannerAccentColor = _neonBlue;
   bool _bannerVisible = false;
   bool _bannerExiting = false;
+
+  int _walletMonthlyPassCount = 0;
 
   final List _rechargeTiers = const [
     {'price': 8, 'points': 8, 'productId': 'app.mysocial.points_8'},
@@ -212,91 +214,124 @@ class _WalletScreenState extends State<WalletScreen>
     });
   }
 
-  Future<void> _refreshFromSupabase() async {
-    final String uid = _shared.resolveActiveUserIdentity();
+  Future<void> _syncWalletProfileToSupabase() async {
+    final String uid = _shared.resolveActiveUserIdentity().trim();
     if (uid.isEmpty) return;
+    final int safePoints = _shared.pointsBalance < 0 ? 0 : _shared.pointsBalance;
+    _shared.pointsBalance = safePoints;
+    try {
+      await _supabase.from('profiles').update({
+        'points': safePoints,
+        'monthly_card_days': _shared.monthlyCardDays,
+        'is_monthly_active':
+            _shared.isMonthlyCardActive || _shared.monthlyCardDays > 0,
+      }).eq('id', uid);
+    } catch (e) {
+      debugPrint('❌ [Wallet] 同步 profiles 失敗: $e');
+    }
+  }
 
-    if (_isScanningGifts) return;
-    _isScanningGifts = true;
+  Future<void> _insertPurchaseRecord({
+    required String itemType,
+    required String itemId,
+    required String itemName,
+    required int pointsCost,
+  }) async {
+    final String uid = _shared.resolveActiveUserIdentity().trim();
+    if (uid.isEmpty) return;
+    try {
+      await _supabase.from('purchase_records').insert({
+        'id': 'pr_${DateTime.now().microsecondsSinceEpoch}',
+        'user_id': uid,
+        'item_type': itemType,
+        'item_id': itemId,
+        'item_name': itemName,
+        'points_cost': pointsCost,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    } catch (e) {
+      debugPrint('❌ [Wallet] 寫入 purchase_records 失敗: $e');
+    }
+  }
 
+  String _formatCloudTime(dynamic rawTime) {
+    if (rawTime == null) return '';
+    final String str = rawTime.toString().trim();
+    if (str.isEmpty) return '';
+    final DateTime? parsed = DateTime.tryParse(str)?.toLocal();
+    if (parsed == null) return str;
+    final String mm = parsed.month.toString().padLeft(2, '0');
+    final String dd = parsed.day.toString().padLeft(2, '0');
+    final String hh = parsed.hour.toString().padLeft(2, '0');
+    final String min = parsed.minute.toString().padLeft(2, '0');
+    return '$mm/$dd $hh:$min';
+  }
+
+  String _resolveRecordDisplayTitle(Map row) {
+    final String itemName = (row['item_name'] ?? '').toString().trim();
+    final String itemType = (row['item_type'] ?? '').toString().trim();
+    if (itemName.isNotEmpty) {
+      if (itemType == 'emoji_pack') return '表情包 · $itemName';
+      if (itemType == 'sticker_pack') return '互動短片包 · $itemName';
+      return itemName;
+    }
+    if (itemType == 'recharge') return '點數充值';
+    if (itemType == 'monthly_card') return 'PULSE 月卡 (+30天)';
+    if (itemType == 'mbti_quiz') return 'MBTI 心理測驗';
+    return '點數交易';
+  }
+
+  Future<void> _loadPurchaseRecordsFromSupabase() async {
+    final String uid = _shared.resolveActiveUserIdentity().trim();
+    if (uid.isEmpty || _isDisposed) return;
+    if (mounted) setState(() => _isLoadingRecords = true);
+    try {
+      final res = await _supabase
+          .from('purchase_records')
+          .select()
+          .eq('user_id', uid)
+          .order('created_at', ascending: false)
+          .limit(50);
+      if (_isDisposed || !mounted) return;
+      final List loaded = [];
+      for (final item in (res as List)) {
+        if (item is! Map) continue;
+        final String itemType = (item['item_type'] ?? '').toString().trim();
+        final int cost = (item['points_cost'] as num?)?.toInt() ?? 0;
+        final bool isIncome = itemType == 'recharge';
+        final String amountText = isIncome
+            ? '+${cost.abs()} 點'
+            : (cost > 0 ? '-$cost 點' : '-1 張');
+        loaded.add({
+          'title': _resolveRecordDisplayTitle(item),
+          'amount': amountText,
+          'isIncome': isIncome,
+          'time': _formatCloudTime(item['created_at']),
+        });
+      }
+      setState(() {
+        _localTransactions
+          ..clear()
+          ..addAll(loaded);
+      });
+    } catch (e) {
+      debugPrint('❌ [Wallet] 讀取 purchase_records 失敗: $e');
+    } finally {
+      if (!_isDisposed && mounted) {
+        setState(() => _isLoadingRecords = false);
+      }
+    }
+  }
+
+  Future<void> _refreshFromSupabase() async {
+    final String uid = _shared.resolveActiveUserIdentity().trim();
+    if (uid.isEmpty) return;
     try {
       await _shared.initOrSyncWithSupabase(uid);
-
-      final profileRow = await Supabase.instance.client
-          .from('profiles')
-          .select('claimed_gift_ids')
-          .eq('id', uid)
-          .maybeSingle();
-
-      final Set<String> claimedSet = <String>{};
-
-      if (profileRow != null && profileRow['claimed_gift_ids'] != null) {
-        final dynamic rawList = profileRow['claimed_gift_ids'];
-        if (rawList is List) {
-          for (final item in rawList) {
-            final s = item.toString().trim();
-            if (s.isNotEmpty) claimedSet.add(s);
-          }
-        }
-      }
-
-      final prefs = await SharedPreferences.getInstance();
-      final String storageKey = 'claimed_gift_msg_ids_$uid';
-      final List<String> localList = prefs.getStringList(storageKey) ?? [];
-      for (final s in localList) {
-        if (s.trim().isNotEmpty) claimedSet.add(s.trim());
-      }
-
-      final List incomingGifts = await Supabase.instance.client
-          .from('chat_messages')
-          .select('id, gift_name')
-          .or('recipient_id.eq.$uid,recipient_id.eq.${_shared.currentUserName}')
-          .eq('msg_type', 'gift');
-
-      if (incomingGifts.isNotEmpty) {
-        int newlyClaimedCount = 0;
-        bool hasStateUpdated = false;
-
-        for (final g in incomingGifts) {
-          if (g is! Map) continue;
-          final String mid = (g['id'] ?? '').toString().trim();
-          final String giftName = (g['gift_name'] ?? '').toString().trim();
-
-          if (mid.isNotEmpty && !claimedSet.contains(mid)) {
-            claimedSet.add(mid);
-            if (giftName.isNotEmpty) {
-              final asset = _shared.findAssetByTitle(giftName);
-              if (asset != null) {
-                asset['gifted'] = ((asset['gifted'] as int?) ?? 0) + 1;
-                newlyClaimedCount++;
-                hasStateUpdated = true;
-              }
-            }
-          }
-        }
-
-        if (hasStateUpdated && newlyClaimedCount > 0) {
-          final List<String> updatedList = claimedSet.toList();
-          await prefs.setStringList(storageKey, updatedList);
-          await _shared.syncGiftCountsToSupabase();
-
-          try {
-            await Supabase.instance.client
-                .from('profiles')
-                .update({'claimed_gift_ids': updatedList})
-                .eq('id', uid);
-          } catch (err) {
-            debugPrint('ℹ️ 寫入 claimed_gift_ids 至 profiles 略過: $err');
-          }
-
-          _showFlyBanner('已自動入庫 $newlyClaimedCount 件受贈禮物',
-              accentColor: _neonYellow);
-        }
-      }
+      await _loadPurchaseRecordsFromSupabase();
     } catch (e) {
-      debugPrint('ℹ️ 錢包收禮同步檢查略過: $e');
+      debugPrint('ℹ️ 錢包同步略過: $e');
     } finally {
-      _isScanningGifts = false;
       if (!_isDisposed && mounted) setState(() {});
     }
   }
@@ -326,50 +361,67 @@ class _WalletScreenState extends State<WalletScreen>
     }
   }
 
-  Future<void> _activateMonthlyCardFromWallet() async {
-    final bool activated =
-        await _shared.activateMonthlyCardDirectly(addDays: 30);
-    if (!activated) {
-      _showFlyBanner(
-        '倉庫無可用月卡',
-        accentColor: const Color(0xFFFF4B2B),
-      );
-      return;
-    }
-    if (!_isDisposed && mounted) {
+  Future<void> _exchangeAndActivateMonthlyPass({int costPoints = 38}) async {
+    if (_isProcessingPurchase) return;
+    _isProcessingPurchase = true;
+    try {
+      if (_shared.pointsBalance < costPoints) {
+        _showFlyBanner(
+          '點數不足請先充值',
+          accentColor: const Color(0xFFFF4B2B),
+        );
+        return;
+      }
       setState(() {
+        _shared.pointsBalance -= costPoints;
+        _shared.monthlyCardDays += 30;
+        _shared.isMonthlyCardActive = _shared.monthlyCardDays > 0;
         _appendTransaction(
-          title: '啟用 1 張PULSE月卡 (+30天)',
-          amount: '-1卡',
+          title: '兌換並啟用 PULSE 月卡 (+30天)',
+          amount: '-$costPoints 點',
           isIncome: false,
         );
       });
+      await _syncWalletProfileToSupabase();
+      await _insertPurchaseRecord(
+        itemType: 'monthly_card',
+        itemId: 'monthly_card_30d',
+        itemName: 'PULSE 月卡 (+30天)',
+        pointsCost: costPoints,
+      );
+      _showFlyBanner(
+        '已啟用月卡+30天',
+        accentColor: _neonYellow,
+      );
+    } finally {
+      if (!_isDisposed && mounted) {
+        setState(() => _isProcessingPurchase = false);
+      }
     }
+  }
+
+  Future<void> _activateStoredMonthlyPass() async {
+    if (_walletMonthlyPassCount <= 0) return;
+    setState(() {
+      _walletMonthlyPassCount -= 1;
+      _shared.monthlyCardDays += 30;
+      _shared.isMonthlyCardActive = _shared.monthlyCardDays > 0;
+      _appendTransaction(
+        title: '啟用 PULSE 月卡 (+30天)',
+        amount: '-1 張',
+        isIncome: false,
+      );
+    });
+    await _syncWalletProfileToSupabase();
+    await _insertPurchaseRecord(
+      itemType: 'monthly_card_use',
+      itemId: 'monthly_card_pass',
+      itemName: '啟用庫存 PULSE 月卡 (+30天)',
+      pointsCost: 0,
+    );
     _showFlyBanner(
       '已啟用月卡+30天',
       accentColor: _neonYellow,
-    );
-  }
-
-  Widget _buildAssetImage(
-    String path, {
-    required double width,
-    required double height,
-    BoxFit fit = BoxFit.contain,
-    int? cacheWidth,
-  }) {
-    return Image.asset(
-      path,
-      width: width,
-      height: height,
-      fit: fit,
-      cacheWidth: cacheWidth,
-      gaplessPlayback: true,
-      errorBuilder: (context, error, stackTrace) => Icon(
-        Icons.card_giftcard,
-        color: _neonBlue.withValues(alpha: 0.6),
-        size: width < height ? width * 0.65 : height * 0.65,
-      ),
     );
   }
 
@@ -393,23 +445,31 @@ class _WalletScreenState extends State<WalletScreen>
             double plateOpacity = 1.0;
             double textOpacity = 1.0;
             if (!_bannerExiting) {
-              final double plateT =
-                  Interval(0.0, 0.85, curve: Curves.easeOutCubic)
-                      .transform(enterP);
-              final double textT =
-                  Interval(0.20, 1.0, curve: Curves.easeOutCubic)
-                      .transform(enterP);
+              final double plateT = const Interval(
+                0.0,
+                0.85,
+                curve: Curves.easeOutCubic,
+              ).transform(enterP);
+              final double textT = const Interval(
+                0.20,
+                1.0,
+                curve: Curves.easeOutCubic,
+              ).transform(enterP);
               plateX = screenW * (1.0 - plateT);
               textX = screenW * (1.0 - textT);
               plateOpacity = (enterP * 2.5).clamp(0.0, 1.0);
               textOpacity = (textT * 2.0).clamp(0.0, 1.0);
             } else {
-              final double textOutT =
-                  Interval(0.0, 0.75, curve: Curves.easeInCubic)
-                      .transform(exitP);
-              final double plateOutT =
-                  Interval(0.25, 1.0, curve: Curves.easeInCubic)
-                      .transform(exitP);
+              final double textOutT = const Interval(
+                0.0,
+                0.75,
+                curve: Curves.easeInCubic,
+              ).transform(exitP);
+              final double plateOutT = const Interval(
+                0.25,
+                1.0,
+                curve: Curves.easeInCubic,
+              ).transform(exitP);
               textX = -screenW * textOutT * 1.15;
               plateX = -screenW * plateOutT * 1.15;
               textOpacity = (1.0 - textOutT * 1.25).clamp(0.0, 1.0);
@@ -537,7 +597,6 @@ class _WalletScreenState extends State<WalletScreen>
 
   @override
   Widget build(BuildContext context) {
-    final List items = _shared.giftAssets;
     return Scaffold(
       backgroundColor: _bgDark,
       appBar: AppBar(
@@ -549,7 +608,7 @@ class _WalletScreenState extends State<WalletScreen>
           onPressed: () => Navigator.pop(context),
         ),
         title: const Text(
-          '點數商城與資產中心',
+          '點數錢包與會員權益',
           style: TextStyle(
             color: _neonBlue,
             fontSize: 17,
@@ -562,7 +621,7 @@ class _WalletScreenState extends State<WalletScreen>
             icon: const Icon(Icons.refresh_rounded,
                 color: _neonBlue, size: 20),
             onPressed: _refreshFromSupabase,
-            tooltip: '重新同步雲端庫存',
+            tooltip: '重新同步雲端資料',
           ),
         ],
         bottom: PreferredSize(
@@ -736,184 +795,77 @@ class _WalletScreenState extends State<WalletScreen>
                 ),
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 22, 16, 10),
-                sliver: const SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '💎 禮物卡商城與倉庫庫存 (真實雲端同步)',
-                        style: TextStyle(
-                          color: _neonBlue,
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                      SizedBox(height: 4),
-                      Text(
-                        '點「+」兌換自充庫存；點卡片查看自充與受贈明細（受贈不可轉贈）',
-                        style: TextStyle(
-                          color: Colors.white54,
-                          fontSize: 11,
-                          fontWeight: _thinWeight,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                sliver: SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final item = items[index] as Map;
-                      final String title = item['title'].toString();
-                      final int price = (item['price'] as int?) ?? 0;
-                      final originalPrice = item['originalPrice'];
-                      final tag = item['tag'];
-                      final String imgPath = (item['image'] ?? '').toString();
-                      final int selfCount = (item['self'] as int?) ?? 0;
-                      final int giftedCount = (item['gifted'] as int?) ?? 0;
-                      final int totalCount = selfCount + giftedCount;
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => _showAssetDetailDialog(item),
-                        child: Container(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _cardDark,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: _neonBlue.withValues(alpha: 0.2),
-                            ),
-                          ),
-                          child: Row(
+                padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
+                sliver: SliverToBoxAdapter(
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: _cardDark,
+                      borderRadius: BorderRadius.circular(16),
+                      border:
+                          Border.all(color: _neonBlue.withValues(alpha: 0.25)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              SizedBox(
-                                width: 56,
-                                height: 56,
-                                child: _buildAssetImage(
-                                  imgPath,
-                                  width: 52,
-                                  height: 52,
-                                  cacheWidth: 128,
+                              const Text(
+                                'PULSE 會員月卡 (+30 天)',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
                                 ),
                               ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            title,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 13.5,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                        if (tag != null) ...[
-                                          const SizedBox(width: 6),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 5,
-                                              vertical: 1.5,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: _neonBlue
-                                                  .withValues(alpha: 0.15),
-                                              borderRadius:
-                                                  BorderRadius.circular(4),
-                                              border: Border.all(
-                                                color: _neonBlue
-                                                    .withValues(alpha: 0.4),
-                                              ),
-                                            ),
-                                            child: Text(
-                                              tag.toString(),
-                                              style: const TextStyle(
-                                                color: _neonBlue,
-                                                fontSize: 8.5,
-                                                fontWeight: FontWeight.bold,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Row(
-                                      children: [
-                                        Text(
-                                          '$price 點',
-                                          style: const TextStyle(
-                                            color: _neonYellow,
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
-                                        if (originalPrice != null) ...[
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            '$originalPrice',
-                                            style: const TextStyle(
-                                              color: Colors.white38,
-                                              fontSize: 10.5,
-                                              decoration:
-                                                  TextDecoration.lineThrough,
-                                            ),
-                                          ),
-                                        ],
-                                        const SizedBox(width: 10),
-                                        Flexible(
-                                          child: Text(
-                                            '自充$selfCount · 受贈$giftedCount (共$totalCount)',
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white60,
-                                              fontSize: 10.5,
-                                              fontWeight: _thinWeight,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
+                              const SizedBox(height: 4),
+                              Text(
+                                _walletMonthlyPassCount > 0
+                                    ? '可用月卡：$_walletMonthlyPassCount 張（或使用 38 點兌換）'
+                                    : '使用 38 點兌換並延長 30 天有效天數',
+                                style: const TextStyle(
+                                  color: Colors.white60,
+                                  fontSize: 11.5,
+                                  fontWeight: _thinWeight,
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              IconButton(
-                                constraints: const BoxConstraints(),
-                                padding: const EdgeInsets.all(6),
-                                icon: const FaIcon(
-                                  FontAwesomeIcons.circlePlus,
-                                  color: _neonBlue,
-                                  size: 20,
-                                ),
-                                onPressed: () => _onTapBuyItem(item),
                               ),
                             ],
                           ),
                         ),
-                      );
-                    },
-                    childCount: items.length,
+                        const SizedBox(width: 10),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF0A2E42),
+                            foregroundColor: _neonYellow,
+                            side: const BorderSide(color: _neonYellow),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          onPressed: _isProcessingPurchase
+                              ? null
+                              : (_walletMonthlyPassCount > 0
+                                  ? _activateStoredMonthlyPass
+                                  : () => _exchangeAndActivateMonthlyPass(
+                                      costPoints: 38)),
+                          child: Text(
+                            _walletMonthlyPassCount > 0
+                                ? '啟用月卡'
+                                : '38 點啟用',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                 sliver: SliverToBoxAdapter(
                   child: Container(
                     padding: const EdgeInsets.all(16),
@@ -926,18 +878,32 @@ class _WalletScreenState extends State<WalletScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          '交易紀錄：',
-                          style: TextStyle(
-                            color: _neonBlue,
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                          ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              '交易紀錄：',
+                              style: TextStyle(
+                                color: _neonBlue,
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            if (_isLoadingRecords)
+                              const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 1.5,
+                                  color: _neonBlue,
+                                ),
+                              ),
+                          ],
                         ),
                         const SizedBox(height: 12),
                         if (_localTransactions.isEmpty)
                           const Text(
-                            '暫無新交易紀錄',
+                            '暫無交易紀錄',
                             style: TextStyle(
                                 color: Colors.white38,
                                 fontSize: 11.5,
@@ -1121,7 +1087,7 @@ class _WalletScreenState extends State<WalletScreen>
       _shared.pointsBalance += points;
       _appendTransaction(
         title: '充值 \$$price 點數套餐',
-        amount: '+$points',
+        amount: '+$points 點',
         isIncome: true,
       );
     });
@@ -1129,163 +1095,14 @@ class _WalletScreenState extends State<WalletScreen>
       '已成功充值 $points 點',
       accentColor: _neonBlue,
     );
-    await _shared.syncGiftCountsToSupabase();
-    if (!_isDisposed && mounted) setState(() {});
-  }
-
-  void _onTapBuyItem(Map item) {
-    if (_isProcessingPurchase) return;
-    _buyItem(item);
-  }
-
-  Future<void> _buyItem(Map item) async {
-    if (_isProcessingPurchase) return;
-    _isProcessingPurchase = true;
-    try {
-      final int price = (item['price'] as int?) ?? 0;
-      final String itemTitle = item['title'].toString();
-      if (_shared.pointsBalance >= price) {
-        setState(() {
-          _shared.pointsBalance -= price;
-          final targetAsset = _shared.findAssetByTitle(itemTitle);
-          if (targetAsset != null) {
-            targetAsset['self'] = ((targetAsset['self'] as int?) ?? 0) + 1;
-          }
-          _appendTransaction(
-            title: '使用 $price 點數兌換 $itemTitle',
-            amount: '-$price',
-            isIncome: false,
-          );
-        });
-        _showFlyBanner(
-          '已成功兌換 $itemTitle',
-          accentColor: _neonBlue,
-        );
-        await _shared.syncGiftCountsToSupabase();
-        if (!_isDisposed && mounted) setState(() {});
-      } else {
-        _showFlyBanner(
-          '點數不足請先充值',
-          accentColor: const Color(0xFFFF4B2B),
-        );
-      }
-    } finally {
-      _isProcessingPurchase = false;
-    }
-  }
-
-  void _showAssetDetailDialog(Map asset) {
-    final int self = (asset['self'] as int?) ?? 0;
-    final int gifted = (asset['gifted'] as int?) ?? 0;
-    final String title = asset['title'].toString();
-    final bool isMonthlyCard = title == 'PULSE月卡';
-    final bool canActivate = isMonthlyCard && (self + gifted > 0);
-    showDialog(
-      context: context,
-      builder: (dialogContext) => Dialog(
-        backgroundColor: const Color(0xFF0A1422),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: _neonBlue, width: 1.5),
-        ),
-        child: Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF0D1B2E), Color(0xFF080E18)],
-            ),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  _buildAssetImage(
-                    (asset['image'] ?? '').toString(),
-                    width: 28,
-                    height: 28,
-                    cacheWidth: 64,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      color: _neonBlue,
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                '資產來源明細：',
-                style: TextStyle(
-                  color: Colors.white54,
-                  fontSize: 12,
-                  fontWeight: _thinWeight,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '• 自充可用數量：$self 張 (可使用、可轉贈)',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 13,
-                  fontWeight: _thinWeight,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '• 他人贈送數量：$gifted 張 (僅限自己使用，不可轉贈)',
-                style: const TextStyle(
-                  color: _neonYellow,
-                  fontSize: 13,
-                  fontWeight: _thinWeight,
-                ),
-              ),
-              const SizedBox(height: 18),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(dialogContext),
-                    child: const Text('關閉',
-                        style: TextStyle(
-                            color: Colors.white54, fontWeight: _thinWeight)),
-                  ),
-                  if (canActivate) ...[
-                    const SizedBox(width: 8),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0A2E42),
-                        foregroundColor: _neonYellow,
-                        side: const BorderSide(color: _neonYellow),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      onPressed: () {
-                        Navigator.pop(dialogContext);
-                        _activateMonthlyCardFromWallet();
-                      },
-                      child: const Text(
-                        '啟用月卡 (+30天)',
-                        style: TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
+    await _syncWalletProfileToSupabase();
+    await _insertPurchaseRecord(
+      itemType: 'recharge',
+      itemId: productId,
+      itemName: '充值 \$$price 點數套餐',
+      pointsCost: points,
     );
+    if (!_isDisposed && mounted) setState(() {});
   }
 }
 
@@ -1293,11 +1110,13 @@ class _WalletTechStreamLinesPainter extends CustomPainter {
   final double progress;
   final bool isLeaving;
   final Color accentColor;
+
   _WalletTechStreamLinesPainter({
     required this.progress,
     required this.isLeaving,
     required this.accentColor,
   });
+
   @override
   void paint(Canvas canvas, Size size) {
     final double w = size.width;
@@ -1339,6 +1158,7 @@ class _WalletTechStreamLinesPainter extends CustomPainter {
       canvas.drawLine(Offset(headX, y), Offset(tailX, y), paint);
     }
   }
+
   @override
   bool shouldRepaint(covariant _WalletTechStreamLinesPainter oldDelegate) {
     return oldDelegate.progress != progress ||

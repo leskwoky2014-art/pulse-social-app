@@ -4,19 +4,21 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:video_player/video_player.dart';
 import 'app_shared_state.dart';
 import 'chat_detail_screen.dart';
 import 'profile_activity_interests_tabs_section.dart';
-import 'wallet_screen.dart';
 
 class OtherUserProfileDetailScreen extends StatefulWidget {
   final String userName;
   final String initialRelation;
+
   const OtherUserProfileDetailScreen({
     super.key,
     required this.userName,
     this.initialRelation = 'following',
   });
+
   @override
   State<OtherUserProfileDetailScreen> createState() =>
       _OtherUserProfileDetailScreenState();
@@ -32,9 +34,12 @@ class _OtherUserProfileDetailScreenState
   static const String _defaultEmptyBio = '請輸入你的個性簽名';
   static const int _maxBannerLineChars = 13;
   static const int _initialTabItemLimit = 3;
+  static const String _boyStyleVideoAsset = 'assets/images/style_boy.mp4';
+  static const String _girlStyleVideoAsset = 'assets/images/style_girl.mp4';
 
   final AppSharedState _shared = AppSharedState.instance;
   final SupabaseClient _supabase = Supabase.instance.client;
+
   String get _viewerId => _shared.resolveActiveUserIdentity();
 
   late final TabController _sectionTabController;
@@ -54,12 +59,12 @@ class _OtherUserProfileDetailScreenState
   late bool _wasFormerFriend;
   bool _isBlockedUser = false;
   bool _isBlacklistedUser = false;
-  String _appliedGiftName = '無需求';
   String _targetUserId = '';
   String _targetMbti = '';
+  String _targetFashionCover = 'assets/images/dress_shop.jpg';
   bool _hasMutatedRelation = false;
+
   late Map _profileData;
-  late Map _targetGiftCabinet;
   List _targetRecentEvents = [];
   List _targetOwnPosts = [];
   List _targetActivityVideos = [];
@@ -69,21 +74,16 @@ class _OtherUserProfileDetailScreenState
   String _targetAvatarUrl = '';
   String _targetDynamicAvatarUrl = '';
   String _targetActiveAvatarType = 'static';
-  bool _showBirthdayToViewer = false;
+  bool _showBirthdayToViewer = true;
+  bool _targetShowActivityRecord = true;
+  bool _targetShowInterestTags = true;
+  bool _targetShowBottomTabs = true;
+  bool _targetPrivateDynamicForNonFriends = false;
+
+  VideoPlayerController? _styleVideoController;
+  String _activeStyleAsset = '';
 
   bool get _isFriend => _relationStatus == 'friend';
-  String get _targetFavoriteGift =>
-      (_profileData['favoriteGift'] ?? '無需求').toString();
-
-  static const List<String> _cabinetGiftTitles = [
-    '搭子月卡',
-    '廣告卡',
-    '奶茶卡',
-    '外賣卡',
-    '名錶卡',
-    '超跑卡',
-    '手袋卡',
-  ];
 
   static const Map<String, String> _tagCategoryMap = {
     '燒烤派對': '🍱 美食旅行',
@@ -259,6 +259,50 @@ class _OtherUserProfileDetailScreenState
     '品酒雅集': 'assets/images/festival/wine_tasting.png',
   };
 
+  String _desiredStyleVideoAsset() {
+    final String g = (_profileData['gender'] ?? '男').toString().trim();
+    return g == '女' ? _girlStyleVideoAsset : _boyStyleVideoAsset;
+  }
+
+  Future<void> _syncStyleVideoForGender() async {
+    if (_isDisposed || !mounted) return;
+    final String targetAsset = _desiredStyleVideoAsset();
+    if (_activeStyleAsset == targetAsset &&
+        _styleVideoController != null &&
+        _styleVideoController!.value.isInitialized) {
+      try {
+        if (!_styleVideoController!.value.isPlaying) {
+          await _styleVideoController!.play();
+        }
+      } catch (_) {}
+      return;
+    }
+    _activeStyleAsset = targetAsset;
+    final oldCtrl = _styleVideoController;
+    _styleVideoController = null;
+    if (oldCtrl != null) {
+      try {
+        await oldCtrl.setVolume(0);
+        await oldCtrl.pause();
+        await oldCtrl.dispose();
+      } catch (_) {}
+    }
+    final nextCtrl = VideoPlayerController.asset(targetAsset);
+    _styleVideoController = nextCtrl;
+    try {
+      await nextCtrl.initialize();
+      await nextCtrl.setLooping(true);
+      await nextCtrl.setVolume(0);
+      if (_isDisposed || !mounted || _styleVideoController != nextCtrl) {
+        try {
+          await nextCtrl.dispose();
+        } catch (_) {}
+        return;
+      }
+      await nextCtrl.play();
+    } catch (_) {}
+  }
+
   String _cleanAssetPath(String rawPath) {
     String p = rawPath.trim();
     while (p.startsWith('assets/assets/')) {
@@ -382,7 +426,7 @@ class _OtherUserProfileDetailScreenState
       });
     _flowController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 10000),
+      duration: const Duration(seconds: 7),
     )..repeat();
     _bannerEnterController = AnimationController(
       vsync: this,
@@ -406,22 +450,14 @@ class _OtherUserProfileDetailScreenState
         initRel == 'received' ||
         initRel == 'deleted') {
       _relationStatus = initRel;
-      _showBirthdayToViewer = false;
+      _showBirthdayToViewer = true;
     } else {
       _relationStatus = 'none';
-      _showBirthdayToViewer = false;
+      _showBirthdayToViewer = true;
     }
     _profileData = _buildInitialProfileData(widget.userName);
-    _targetGiftCabinet = {
-      '搭子月卡': 0,
-      '廣告卡': 0,
-      '奶茶卡': 0,
-      '外賣卡': 0,
-      '名錶卡': 0,
-      '超跑卡': 0,
-      '手袋卡': 0,
-    };
     _syncModerationFromSharedCache();
+    unawaited(_syncStyleVideoForGender());
     _loadTargetUserFromSupabase();
   }
 
@@ -435,6 +471,15 @@ class _OtherUserProfileDetailScreenState
     _bannerEnterController.dispose();
     _bannerShimmerController.dispose();
     _bannerExitController.dispose();
+    final styleCtrl = _styleVideoController;
+    _styleVideoController = null;
+    if (styleCtrl != null) {
+      try {
+        styleCtrl.setVolume(0);
+        styleCtrl.pause();
+        styleCtrl.dispose();
+      } catch (_) {}
+    }
     super.dispose();
   }
 
@@ -734,39 +779,44 @@ class _OtherUserProfileDetailScreenState
     }
   }
 
-  bool _isNaturallyDissolved(Map row) {
-    final String statusVal = (row['status'] ?? '').toString();
-    if (row['is_dismissed'] == true || statusVal == 'dismissed') {
-      return false;
-    }
-    final dt = _parseEventDateTime(
-      (row['event_date'] ?? '').toString(),
-      (row['start_time'] ?? '').toString(),
-    );
-    if (dt == null) return false;
-    return !DateTime.now().isBefore(dt.add(const Duration(hours: 6)));
-  }
-
   bool _isTargetUserInMembers(Map row, String targetUid, String targetNick) {
-    final String uNorm = targetUid.trim().toLowerCase();
-    final String nNorm = targetNick.trim().toLowerCase();
-    final String wNorm = widget.userName.trim().toLowerCase();
-    bool matchesEntry(Map m) {
-      final String uid = (m['userId'] ?? m['user_id'] ?? m['id'] ?? '')
-          .toString()
-          .trim()
-          .toLowerCase();
-      final String name =
-          (m['name'] ?? m['nickname'] ?? '').toString().trim().toLowerCase();
-      return (uNorm.isNotEmpty && (uid == uNorm || name == uNorm)) ||
-          (nNorm.isNotEmpty && (uid == nNorm || name == nNorm)) ||
-          (wNorm.isNotEmpty && (uid == wNorm || name == wNorm));
+    final Set<String> targetKeys = {
+      targetUid.trim().toLowerCase(),
+      targetNick.trim().toLowerCase(),
+      widget.userName.trim().toLowerCase(),
+      if (targetUid.trim().toLowerCase() == 'user_001' ||
+          targetUid.trim().toLowerCase() == 'user_chahua_001') ...{
+        'user_001',
+        'user_chahua_001',
+        '001',
+      },
+    }..removeWhere((e) => e.isEmpty);
+    if (targetKeys.isEmpty) return false;
+    bool matchesEntry(dynamic m) {
+      if (m is String) {
+        return targetKeys.contains(m.trim().toLowerCase());
+      }
+      if (m is Map) {
+        final String uid =
+            (m['userId'] ?? m['user_id'] ?? m['uid'] ?? m['id'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+        final String name =
+            (m['name'] ?? m['nickname'] ?? m['username'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+        return (uid.isNotEmpty && targetKeys.contains(uid)) ||
+            (name.isNotEmpty && targetKeys.contains(name));
+      }
+      return false;
     }
 
     final rawMembers = row['group_members'];
     if (rawMembers is List) {
       for (var m in rawMembers) {
-        if (m is Map && matchesEntry(m)) return true;
+        if (matchesEntry(m)) return true;
       }
     }
     final String gid = (row['id'] ?? '').toString().trim();
@@ -774,10 +824,25 @@ class _OtherUserProfileDetailScreenState
       final cache = _shared.getOrCreateGroupJoinState(gid);
       final List cachedMembers = (cache['members'] as List?) ?? const [];
       for (var m in cachedMembers) {
-        if (m is Map && matchesEntry(m)) return true;
+        if (matchesEntry(m)) return true;
       }
     }
     return false;
+  }
+
+  bool _isTargetGroupStillActive(Map row) {
+    final String statusVal = (row['status'] ?? '').toString().trim();
+    if (row['is_dismissed'] == true || statusVal == 'dismissed') {
+      return false;
+    }
+    final dt = _parseEventDateTime(
+      (row['event_date'] ?? '').toString(),
+      (row['start_time'] ?? '').toString(),
+    );
+    if (dt != null) {
+      return DateTime.now().isBefore(dt.add(const Duration(hours: 6)));
+    }
+    return true;
   }
 
   String _resolveTargetAvatarUrl(bool isVip) {
@@ -801,60 +866,6 @@ class _OtherUserProfileDetailScreenState
     _profileData['followingCount'] = isDefaultChahua ? 4 : 0;
     _profileData['followerCount'] = isDefaultChahua ? 3 : 0;
     _profileData['friendCount'] = capacity > 0 && isDefaultChahua ? 2 : 0;
-  }
-
-  void _applyGiftCountsFromProfileRow(Map profileRow) {
-    final rawGiftCounts = profileRow['gift_counts'];
-    if (rawGiftCounts is! Map) return;
-    for (final title in _cabinetGiftTitles) {
-      final asset = _shared.findAssetByTitle(title);
-      final String key = (asset?['key'] ?? '').toString().trim();
-      final String shortName = (asset?['shortName'] ?? '').toString().trim();
-      final dynamic rawVal = rawGiftCounts[title] ??
-          (key.isNotEmpty ? rawGiftCounts[key] : null) ??
-          (shortName.isNotEmpty ? rawGiftCounts[shortName] : null);
-      int count = 0;
-      if (rawVal is Map) {
-        final int s = (rawVal['self'] as int?) ??
-            int.tryParse((rawVal['self'] ?? '0').toString()) ??
-            0;
-        final int g = (rawVal['gifted'] as int?) ??
-            int.tryParse((rawVal['gifted'] ?? '0').toString()) ??
-            0;
-        count = s + g;
-      } else if (rawVal is int) {
-        count = rawVal;
-      } else if (rawVal != null) {
-        count = int.tryParse(rawVal.toString()) ?? 0;
-      }
-      _targetGiftCabinet[title] = count.clamp(0, 999999);
-    }
-  }
-
-  Map<String, dynamic> _exportTargetGiftCountsForSupabase() {
-    final Map<String, dynamic> payload = {};
-    for (final title in _cabinetGiftTitles) {
-      final asset = _shared.findAssetByTitle(title);
-      final String key = (asset?['key'] ?? title).toString().trim();
-      if (key.isEmpty) continue;
-      payload[key] = {
-        'self': 0,
-        'gifted': _getTargetCabinetCount(title),
-      };
-    }
-    return payload;
-  }
-
-  Future<void> _syncTargetCabinetToSupabase() async {
-    final String targetUid = _resolveVerifiedTargetUid();
-    if (targetUid.isEmpty) return;
-    try {
-      await _supabase.from('profiles').update({
-        'gift_counts': _exportTargetGiftCountsForSupabase(),
-      }).eq('id', targetUid);
-    } catch (e) {
-      debugPrint('❌ 同步對方財庫至 Supabase 失敗: $e');
-    }
   }
 
   Future<void> _syncFollowToSupabase(bool nowFollowing) async {
@@ -886,7 +897,6 @@ class _OtherUserProfileDetailScreenState
 
   Future<void> _syncFriendRelationToSupabase({
     required String status,
-    required String giftName,
     required bool wasFormerFriend,
     bool isRespondingToIncoming = false,
   }) async {
@@ -904,7 +914,6 @@ class _OtherUserProfileDetailScreenState
         'to_user_id': receiverId,
         'relation_type': relType,
         'status': status,
-        'gift_name': giftName.isNotEmpty ? giftName : '無需求',
         'was_former_friend': wasFormerFriend,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       });
@@ -936,7 +945,7 @@ class _OtherUserProfileDetailScreenState
       final res = await _supabase
           .from('friend_relations')
           .select(
-              'from_user_id, to_user_id, relation_type, status, was_former_friend, gift_name, created_at, updated_at')
+              'from_user_id, to_user_id, relation_type, status, was_former_friend, created_at, updated_at')
           .or('from_user_id.eq.$cleanTargetUid,to_user_id.eq.$cleanTargetUid')
           .order('created_at', ascending: false);
       if (_isDisposed || !mounted) return;
@@ -951,7 +960,6 @@ class _OtherUserProfileDetailScreenState
           _shared.isUserBlacklisted(widget.userName.trim());
       String nextStatus = _relationStatus;
       bool nextFormer = _wasFormerFriend;
-      String nextGift = _appliedGiftName;
       for (var item in rows) {
         if (item is! Map) continue;
         final String fromUid = (item['from_user_id'] ?? '').toString().trim();
@@ -959,7 +967,6 @@ class _OtherUserProfileDetailScreenState
         final String rType = (item['relation_type'] ?? '').toString().trim();
         final String st = (item['status'] ?? '').toString().trim();
         final bool former = item['was_former_friend'] == true;
-        final String gName = (item['gift_name'] ?? '無需求').toString().trim();
         if (fromUid == cleanTargetUid &&
             toUid.isNotEmpty &&
             toUid != cleanTargetUid &&
@@ -1012,7 +1019,6 @@ class _OtherUserProfileDetailScreenState
               }
             } else if (st == 'pending') {
               nextStatus = 'applied';
-              nextGift = gName.isNotEmpty ? gName : '無需求';
               if (former) nextFormer = true;
             } else if (st == 'deleted' || rType == 'deleted') {
               nextStatus = 'deleted';
@@ -1037,7 +1043,6 @@ class _OtherUserProfileDetailScreenState
               }
             } else if (st == 'pending' && nextStatus != 'friend') {
               nextStatus = 'received';
-              nextGift = gName.isNotEmpty ? gName : '無需求';
               if (former) nextFormer = true;
             } else if ((st == 'deleted' || rType == 'deleted') &&
                 nextStatus == 'none') {
@@ -1062,15 +1067,10 @@ class _OtherUserProfileDetailScreenState
           _isBlacklistedUser = foundBlacklisted;
           _relationStatus = nextStatus;
           _wasFormerFriend = nextFormer;
-          _appliedGiftName = nextGift;
           _isFollowing =
               (foundBlocked || foundBlacklisted) ? false : foundViewerFollowTarget;
-          if (nextStatus == 'friend') {
-            _showBirthdayToViewer =
-                (_profileData['showBirthdayConstellation'] as bool?) ?? true;
-          } else {
-            _showBirthdayToViewer = false;
-          }
+          _showBirthdayToViewer =
+              (_profileData['showBirthdayConstellation'] as bool?) ?? true;
         });
       }
     } catch (e) {
@@ -1091,14 +1091,18 @@ class _OtherUserProfileDetailScreenState
     final String filterUid =
         targetUid.isNotEmpty ? targetUid : widget.userName.trim();
     if (filterUid.isEmpty || _isDisposed) return;
+    final Set<String> targetKeys = {
+      filterUid.toLowerCase(),
+      if (targetNick.trim().isNotEmpty) targetNick.trim().toLowerCase(),
+      if (widget.userName.trim().isNotEmpty)
+        widget.userName.trim().toLowerCase(),
+    };
     bool matchesTarget(String rawId) {
       final String clean = rawId.trim().toLowerCase();
       if (clean.isEmpty) return false;
-      if (clean == filterUid.toLowerCase() ||
-          (targetNick.isNotEmpty && clean == targetNick.toLowerCase())) {
-        return true;
-      }
-      return (filterUid == 'user_chahua_001' || filterUid == 'user_001') &&
+      if (targetKeys.contains(clean)) return true;
+      return (targetKeys.contains('user_chahua_001') ||
+              targetKeys.contains('user_001')) &&
           (clean == 'user_001' || clean == 'user_chahua_001' || clean == '001');
     }
 
@@ -1107,10 +1111,9 @@ class _OtherUserProfileDetailScreenState
       try {
         final pRes = await _supabase
             .from('posts')
-            .select(
-                'id, user_id, creator_id, author_id, title, content, caption, still_image_url, thumbnail_url, cover_url, image_url, media_url, video_url')
+            .select()
             .order('created_at', ascending: false)
-            .limit(12);
+            .limit(40);
         allPosts = pRes as List;
       } catch (_) {}
       final List nextOwnPosts = [];
@@ -1123,13 +1126,15 @@ class _OtherUserProfileDetailScreenState
             (p['user_id'] ?? p['creator_id'] ?? p['author_id'] ?? '')
                 .toString()
                 .trim();
-        if (matchesTarget(ownerId) && nextOwnPosts.length < _initialTabItemLimit) {
+        final String ownerName = (p['username'] ?? '').toString().trim();
+        if (matchesTarget(ownerId) || matchesTarget(ownerName)) {
           final String imgUrl = _extractMediaUrl(p, [
             'still_image_url',
             'thumbnail_url',
             'cover_url',
             'image_url',
             'media_url',
+            'video_url',
           ]);
           nextOwnPosts.add({
             'id': pid,
@@ -1147,9 +1152,9 @@ class _OtherUserProfileDetailScreenState
       try {
         final likeRes = await _supabase
             .from('post_likes')
-            .select('user_id, liker_id, userId, post_id, postId')
+            .select()
             .order('created_at', ascending: false)
-            .limit(12);
+            .limit(40);
         final Set<String> likedIds = {};
         for (var l in (likeRes as List)) {
           if (l is! Map) continue;
@@ -1157,21 +1162,23 @@ class _OtherUserProfileDetailScreenState
               (l['user_id'] ?? l['liker_id'] ?? l['userId'] ?? '')
                   .toString()
                   .trim();
-          if (matchesTarget(uid)) {
+          final String uname = (l['user_name'] ?? '').toString().trim();
+          if (matchesTarget(uid) || matchesTarget(uname)) {
             final String pid =
                 (l['post_id'] ?? l['postId'] ?? '').toString().trim();
             if (pid.isNotEmpty) likedIds.add(pid);
           }
-          if (likedIds.length >= _initialTabItemLimit) break;
         }
         for (var pid in likedIds) {
           final Map? pRow = postById[pid] as Map?;
-          if (pRow != null && nextLikedPosts.length < _initialTabItemLimit) {
+          if (pRow != null) {
             final String imgUrl = _extractMediaUrl(pRow, [
               'still_image_url',
               'thumbnail_url',
               'cover_url',
               'image_url',
+              'media_url',
+              'video_url',
             ]);
             nextLikedPosts.add({
               'id': pid,
@@ -1189,9 +1196,9 @@ class _OtherUserProfileDetailScreenState
       try {
         final bmRes = await _supabase
             .from('group_bookmarks')
-            .select('user_id, bookmarker_id, userId, group_id, video_id, groupId')
+            .select()
             .order('created_at', ascending: false)
-            .limit(12);
+            .limit(40);
         final Set<String> bmIds = {};
         for (var b in (bmRes as List)) {
           if (b is! Map) continue;
@@ -1206,20 +1213,18 @@ class _OtherUserProfileDetailScreenState
                     .trim();
             if (gid.isNotEmpty) bmIds.add(gid);
           }
-          if (bmIds.length >= _initialTabItemLimit) break;
         }
         if (bmIds.isNotEmpty) {
           final gRes = await _supabase
               .from('groups')
               .select('id, group_name, cover_url, video_url')
-              .limit(20);
+              .limit(40);
           final Map groupById = {
             for (var g in (gRes as List))
               if (g is Map && (g['id'] ?? '').toString().trim().isNotEmpty)
                 (g['id'] ?? '').toString().trim(): g,
           };
           for (var gid in bmIds) {
-            if (nextBookmarkedVideos.length >= _initialTabItemLimit) break;
             final Map? gRow = groupById[gid] as Map?;
             if (gRow != null &&
                 !_shared.isGroupBlocked(gid) &&
@@ -1269,83 +1274,97 @@ class _OtherUserProfileDetailScreenState
           .eq('nickname', keyInput)
           .maybeSingle();
       if (foundProfile != null && !_isDisposed && mounted) {
-        foundId = (foundProfile['id'] ?? '').toString().trim();
-        foundNick = (foundProfile['nickname'] ?? '').toString().trim();
+        final Map profile = foundProfile;
+        foundId = (profile['id'] ?? '').toString().trim();
+        foundNick = (profile['nickname'] ?? '').toString().trim();
         final List loadedPhotos = ['', '', '', ''];
-        final rawPhotos = foundProfile['profile_photos'];
+        final rawPhotos = profile['profile_photos'];
         if (rawPhotos is List) {
           for (int i = 0; i < 4 && i < rawPhotos.length; i++) {
             loadedPhotos[i] = (rawPhotos[i] ?? '').toString();
           }
         }
-        final String dbBio = (foundProfile['bio'] ?? '').toString().trim();
+        final String dbBio = (profile['bio'] ?? '').toString().trim();
+        final bool allowBirthday =
+            (profile['show_birthday_constellation'] as bool?) ?? true;
+        final bool allowActivity =
+            (profile['show_activity_record'] as bool?) ?? true;
+        final bool allowInterests =
+            (profile['show_interest_tags'] as bool?) ?? true;
+        final bool allowTabs = (profile['show_bottom_tabs'] as bool?) ?? true;
+        final bool privateNonFriends =
+            (profile['private_dynamic_for_non_friends'] as bool?) ?? false;
+        final String dbCover =
+            (profile['fashion_cover'] ?? '').toString().trim();
         setState(() {
-          _applyGiftCountsFromProfileRow(foundProfile!);
           _targetUserId = foundId;
           _targetMbti =
-              (foundProfile['mbti'] ?? '').toString().trim().toUpperCase();
+              (profile['mbti'] ?? '').toString().trim().toUpperCase();
+          if (dbCover.isNotEmpty) {
+            _targetFashionCover = dbCover;
+          }
           if (foundId.isNotEmpty) {
             _profileData['userId'] = foundId;
             _profileData['memberCode'] = foundId;
           }
           if (foundNick.isNotEmpty) _profileData['displayName'] = foundNick;
-          _targetAvatarUrl = (foundProfile['avatar_url'] ?? '').toString();
+          _targetAvatarUrl = (profile['avatar_url'] ?? '').toString();
           _targetDynamicAvatarUrl =
-              (foundProfile['dynamic_avatar_url'] ?? '').toString();
+              (profile['dynamic_avatar_url'] ?? '').toString();
           _targetActiveAvatarType =
-              (foundProfile['active_avatar_type'] ?? 'static').toString();
+              (profile['active_avatar_type'] ?? 'static').toString();
           _targetProfilePhotos = loadedPhotos;
           _profileData['interestCategories'] =
-              _buildInterestCategoriesFromDbTags(foundProfile['interest_tags']);
-          final String dbCity = (foundProfile['city'] ?? '').toString().trim();
+              _buildInterestCategoriesFromDbTags(profile['interest_tags']);
+          final String dbCity = (profile['city'] ?? '').toString().trim();
           if (dbCity.isNotEmpty) _profileData['regionText'] = dbCity;
           _profileData['bio'] = dbBio.isNotEmpty ? dbBio : _defaultEmptyBio;
-          final String dbGender = (foundProfile['gender'] ?? '').toString();
+          final String dbGender = (profile['gender'] ?? '').toString();
           if (dbGender.isNotEmpty) _profileData['gender'] = dbGender;
-          final String dbFav =
-              (foundProfile['favorite_gift'] ?? '').toString().trim();
-          if (dbFav.isNotEmpty) _profileData['favoriteGift'] = dbFav;
-          if (foundProfile['monthly_card_days'] != null) {
-            final int cardDays = (foundProfile['monthly_card_days'] as int?) ?? 0;
+          if (profile['monthly_card_days'] != null) {
+            final int cardDays = (profile['monthly_card_days'] as int?) ?? 0;
             _profileData['isMonthlyCardActive'] = cardDays > 0;
             _profileData['monthlyCardDays'] = cardDays;
-          } else if (foundProfile['is_monthly_active'] != null) {
+          } else if (profile['is_monthly_active'] != null) {
             _profileData['isMonthlyCardActive'] =
-                foundProfile['is_monthly_active'] == true;
+                profile['is_monthly_active'] == true;
             _profileData['monthlyCardDays'] =
-                foundProfile['is_monthly_active'] == true ? 30 : 0;
+                profile['is_monthly_active'] == true ? 30 : 0;
           }
           _applyDefaultSocialMetricsForId(
               foundId.isNotEmpty ? foundId : keyInput);
-          if (foundProfile['following_count'] is int) {
-            _profileData['followingCount'] = foundProfile['following_count'];
+          if (profile['following_count'] is int) {
+            _profileData['followingCount'] = profile['following_count'];
           }
-          if (foundProfile['friend_count'] is int) {
-            _profileData['friendCount'] = foundProfile['friend_count'];
+          if (profile['friend_count'] is int) {
+            _profileData['friendCount'] = profile['friend_count'];
           }
-          if (foundProfile['follower_count'] is int) {
-            _profileData['followerCount'] = foundProfile['follower_count'];
+          if (profile['follower_count'] is int) {
+            _profileData['followerCount'] = profile['follower_count'];
           }
           final String dbBirth =
-              (foundProfile['birth_date'] ?? foundProfile['birthday'] ?? '')
+              (profile['birth_date'] ?? profile['birthday'] ?? '')
                   .toString()
                   .trim();
           if (dbBirth.isNotEmpty) _profileData['birthday'] = dbBirth;
           final String dbZodiac =
-              (foundProfile['zodiac'] ?? foundProfile['zodiac_sign'] ?? '')
+              (profile['zodiac'] ?? profile['zodiac_sign'] ?? '')
                   .toString()
                   .trim();
           if (dbZodiac.isNotEmpty) _profileData['zodiacSign'] = dbZodiac;
           final String dbChineseZodiac =
-              (foundProfile['chinese_zodiac'] ?? '').toString().trim();
+              (profile['chinese_zodiac'] ?? '').toString().trim();
           if (dbChineseZodiac.isNotEmpty) {
             _profileData['chineseZodiac'] = dbChineseZodiac;
           }
-          final bool allowBirthday =
-              (foundProfile['show_birthday_constellation'] as bool?) ?? true;
           _profileData['showBirthdayConstellation'] = allowBirthday;
-          _showBirthdayToViewer = allowBirthday && _isFriend;
+          _showBirthdayToViewer = allowBirthday;
+          _targetShowActivityRecord = allowActivity;
+          _targetShowInterestTags = allowInterests;
+          _targetShowBottomTabs = allowTabs;
+          _targetPrivateDynamicForNonFriends = privateNonFriends;
         });
+        unawaited(_syncStyleVideoForGender());
       }
     } catch (e) {
       debugPrint('❌ 讀取其他用戶資料失敗: $e');
@@ -1369,6 +1388,12 @@ class _OtherUserProfileDetailScreenState
       if (targetNick.trim().isNotEmpty) targetNick.trim().toLowerCase(),
       if (widget.userName.trim().isNotEmpty)
         widget.userName.trim().toLowerCase(),
+      if (filterCreator.trim().toLowerCase() == 'user_001' ||
+          filterCreator.trim().toLowerCase() == 'user_chahua_001') ...{
+        'user_001',
+        'user_chahua_001',
+        '001',
+      },
     };
     bool matchesCreator(String rawCreator) {
       final String c = rawCreator.trim().toLowerCase();
@@ -1378,16 +1403,14 @@ class _OtherUserProfileDetailScreenState
     try {
       final res = await _supabase
           .from('groups')
-          .select(
-              'id, group_name, creator_id, group_members, event_date, start_time, venue_name, district, cover_url, video_url, status, is_dismissed, is_checked_in, qr_verified')
-          .order('created_at', ascending: false)
-          .limit(20);
+          .select()
+          .order('created_at', ascending: false);
       if (_isDisposed || !mounted) return;
       final List rows = res as List;
       final List events = [];
       final List videos = [];
-      int completedHosted = 0;
-      int completedJoined = 0;
+      int activeHostedCount = 0;
+      int activeJoinedCount = 0;
       for (var item in rows) {
         if (item is! Map) continue;
         final String gid = (item['id'] ?? '').toString().trim();
@@ -1399,13 +1422,13 @@ class _OtherUserProfileDetailScreenState
         final String creator = (item['creator_id'] ?? '').toString().trim();
         final bool isCreator = matchesCreator(creator);
         final bool isMember =
-            _isTargetUserInMembers(item, targetUid, targetNick);
+            !isCreator && _isTargetUserInMembers(item, targetUid, targetNick);
         if (!isCreator && !isMember) continue;
-        if (_isNaturallyDissolved(item)) {
-          if (isCreator) completedHosted++;
-          if (isMember) completedJoined++;
+        final bool isActive = _isTargetGroupStillActive(item);
+        if (isActive) {
+          if (isCreator) activeHostedCount++;
+          if (isMember) activeJoinedCount++;
         }
-        if (events.length >= _initialTabItemLimit) continue;
         final String date = (item['event_date'] ?? '').toString();
         final String time = (item['start_time'] ?? '').toString();
         final String venue = (item['venue_name'] ?? '').toString();
@@ -1417,23 +1440,25 @@ class _OtherUserProfileDetailScreenState
             (venue.isNotEmpty && district.isNotEmpty)
                 ? '$venue · $district'
                 : (venue.isNotEmpty ? venue : district);
-        events.add({
-          'title': gName,
-          'roleLabel': isCreator ? '群主' : '群友',
-          'time': combinedTime.isNotEmpty
-              ? combinedTime
-              : (_profileData['recentEventTime'] ?? '').toString(),
-          'venue': combinedVenue,
-          'hostImage': coverUrl,
-          'coverUrl': coverUrl,
-          'videoUrl': videoUrl,
-          'promoTitle': (_profileData['recentEventPromoTitle'] ?? '活動短片介紹')
-              .toString(),
-          'subIcon': (_profileData['recentEventSubIcon'] ?? '').toString(),
-          'isCheckedIn': (item['is_checked_in'] as bool?) ?? false,
-          'qrVerified': (item['qr_verified'] as bool?) ?? false,
-          'rawGroup': item,
-        });
+        if (isActive && events.length < _initialTabItemLimit) {
+          events.add({
+            'title': gName,
+            'roleLabel': isCreator ? '群主' : '群友',
+            'time': combinedTime.isNotEmpty
+                ? combinedTime
+                : (_profileData['recentEventTime'] ?? '').toString(),
+            'venue': combinedVenue,
+            'hostImage': coverUrl,
+            'coverUrl': coverUrl,
+            'videoUrl': videoUrl,
+            'promoTitle': (_profileData['recentEventPromoTitle'] ?? '活動短片介紹')
+                .toString(),
+            'subIcon': (_profileData['recentEventSubIcon'] ?? '').toString(),
+            'isCheckedIn': false,
+            'qrVerified': false,
+            'rawGroup': item,
+          });
+        }
         videos.add({
           'title': gName,
           'stillImageUrl': coverUrl,
@@ -1444,8 +1469,8 @@ class _OtherUserProfileDetailScreenState
       }
       if (!_isDisposed && mounted) {
         setState(() {
-          _profileData['hostedCount'] = completedHosted;
-          _profileData['joinedCount'] = completedJoined;
+          _profileData['hostedCount'] = activeHostedCount;
+          _profileData['joinedCount'] = activeJoinedCount;
           _targetRecentEvents = events;
           _targetActivityVideos = videos;
           if (events.isNotEmpty) {
@@ -1483,7 +1508,6 @@ class _OtherUserProfileDetailScreenState
       'birthday': '09/29',
       'zodiacSign': '天秤',
       'chineseZodiac': '屬虎',
-      'favoriteGift': '無需求',
       'showBirthdayConstellation': true,
       'recentEventTitle': '',
       'recentEventTime': '',
@@ -1551,33 +1575,6 @@ class _OtherUserProfileDetailScreenState
       ],
       'displayName': targetName,
     };
-  }
-
-  int _getSelfGiftCount(String name) {
-    final asset = _shared.findAssetByTitle(name);
-    if (asset == null) return 0;
-    return (asset['self'] as int?) ?? 0;
-  }
-
-  int _getTargetCabinetCount(String giftTitle) {
-    final raw = _targetGiftCabinet[giftTitle];
-    if (raw is int) return raw;
-    return int.tryParse(raw?.toString() ?? '0') ?? 0;
-  }
-
-  void _incrementTargetCabinet(String giftTitle, {int delta = 1}) {
-    final current = _getTargetCabinetCount(giftTitle);
-    _targetGiftCabinet[giftTitle] = (current + delta).clamp(0, 999999);
-  }
-
-  void _openWalletRefresh() {
-    _shared.pushAndRefresh(
-      context,
-      const WalletScreen(),
-      onReturned: () {
-        if (!_isDisposed && mounted) setState(() {});
-      },
-    );
   }
 
   void _openPhotoGalleryViewer(int initialIndex, bool isVip) {
@@ -1922,30 +1919,14 @@ class _OtherUserProfileDetailScreenState
     }
   }
 
-  void _sendGiftOptimistic(BuildContext context, String giftName) {
-    final bool ok = _shared.consumeSelfCardForGift(giftName, quantity: 1);
-    if (!ok) {
-      _showFlyBanner('$giftName庫存不足', accentColor: _neonRed);
-      return;
-    }
-    setState(() => _incrementTargetCabinet(giftName, delta: 1));
-    _syncTargetCabinetToSupabase();
-    Navigator.pop(context);
-    _showFlyBanner('已送出1張$giftName', accentColor: _neonBlue);
-  }
-
-  void _refundAppliedGift(BuildContext context) {
-    final String refundName =
-        _appliedGiftName.isNotEmpty ? _appliedGiftName : _targetFavoriteGift;
+  void _cancelAppliedRequest(BuildContext context) {
     final String nextStatus = _wasFormerFriend ? 'deleted' : 'none';
     final String targetUid = _resolveVerifiedTargetUid();
     final String targetName = _resolveTargetDisplayName();
     setState(() {
-      if (refundName != '無需求') {
-        _shared.refundSelfCard(refundName, quantity: 1);
-      }
       _relationStatus = nextStatus;
-      _showBirthdayToViewer = false;
+      _showBirthdayToViewer =
+          (_profileData['showBirthdayConstellation'] as bool?) ?? true;
     });
     if (targetUid.isNotEmpty) {
       _shared.recordCancelFriendRequest(
@@ -1956,22 +1937,16 @@ class _OtherUserProfileDetailScreenState
       _hasMutatedRelation = true;
       _syncFriendRelationToSupabase(
         status: _wasFormerFriend ? 'deleted' : 'cancelled',
-        giftName: refundName,
         wasFormerFriend: _wasFormerFriend,
         isRespondingToIncoming: false,
       );
     }
     if (!_isDisposed && mounted) {
-      _showFlyBanner(
-        refundName != '無需求' ? '已退回【$refundName】' : '已取消申請',
-        accentColor: _neonBlue,
-      );
+      _showFlyBanner('已取消申請', accentColor: _neonBlue);
     }
   }
 
   void _acceptReceivedRequest(BuildContext context) {
-    final String giftName =
-        _appliedGiftName.isNotEmpty ? _appliedGiftName : _targetFavoriteGift;
     final bool allowBirthday =
         (_profileData['showBirthdayConstellation'] as bool?) ?? true;
     final String targetUid = _resolveVerifiedTargetUid();
@@ -1980,24 +1955,18 @@ class _OtherUserProfileDetailScreenState
     setState(() {
       _relationStatus = 'friend';
       _showBirthdayToViewer = allowBirthday;
-      if (giftName != '無需求') _incrementTargetCabinet(giftName, delta: 1);
       _profileData['friendCount'] =
           ((_profileData['friendCount'] as int?) ?? 0) + 1;
     });
-    if (giftName != '無需求') {
-      _syncTargetCabinetToSupabase();
-    }
     if (targetUid.isNotEmpty) {
       _shared.recordAcceptFriendRequest(
         applicantUid: targetUid,
         applicantName: targetName,
-        giftName: giftName,
         avatarUrl: _resolveTargetAvatarUrl(isVip),
       );
       _hasMutatedRelation = true;
       _syncFriendRelationToSupabase(
         status: 'accepted',
-        giftName: giftName,
         wasFormerFriend: _wasFormerFriend,
         isRespondingToIncoming: true,
       );
@@ -2013,7 +1982,8 @@ class _OtherUserProfileDetailScreenState
     final String targetName = _resolveTargetDisplayName();
     setState(() {
       _relationStatus = nextStatus;
-      _showBirthdayToViewer = false;
+      _showBirthdayToViewer =
+          (_profileData['showBirthdayConstellation'] as bool?) ?? true;
     });
     if (targetUid.isNotEmpty) {
       _shared.recordRejectFriendRequest(
@@ -2024,7 +1994,6 @@ class _OtherUserProfileDetailScreenState
       _hasMutatedRelation = true;
       _syncFriendRelationToSupabase(
         status: _wasFormerFriend ? 'deleted' : 'rejected',
-        giftName: _appliedGiftName,
         wasFormerFriend: _wasFormerFriend,
         isRespondingToIncoming: true,
       );
@@ -2044,18 +2013,11 @@ class _OtherUserProfileDetailScreenState
       _showFlyBanner('找不到帳號資料', accentColor: _neonRed);
       return;
     }
-    final bool isNoGiftRequired = _targetFavoriteGift.trim() == '無需求';
-    final int myRemaining =
-        isNoGiftRequired ? 1 : _getSelfGiftCount(_targetFavoriteGift);
     final String targetDisplayName = _resolveTargetDisplayName();
     final bool isReapplyFromDeleted =
         _relationStatus == 'deleted' || _wasFormerFriend;
     final bool isVip = _profileData['isMonthlyCardActive'] == true;
     final String avatarUrl = _resolveTargetAvatarUrl(isVip);
-    final String confirmQuestion = isNoGiftRequired
-        ? '對方設為無需求，確定要直接申請該好友 30 天嗎？'
-        : '你確定消耗【$_targetFavoriteGift】去申請該好友 30 天嗎？';
-
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -2074,7 +2036,7 @@ class _OtherUserProfileDetailScreenState
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              confirmQuestion,
+              '確定要向「$targetDisplayName」提出 30 天好友申請嗎？',
               style: const TextStyle(
                 color: Color(0xFFFFD700),
                 fontSize: 13.5,
@@ -2082,10 +2044,9 @@ class _OtherUserProfileDetailScreenState
                 height: 1.45,
               ),
             ),
-            const SizedBox(height: 10),
-            if (isReapplyFromDeleted)
+            if (isReapplyFromDeleted) ...[
+              const SizedBox(height: 10),
               Container(
-                margin: const EdgeInsets.only(bottom: 10),
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
                   color: Colors.white10,
@@ -2100,26 +2061,6 @@ class _OtherUserProfileDetailScreenState
                   ),
                 ),
               ),
-            if (isNoGiftRequired)
-              const Text(
-                '• 無需消耗禮物卡，同意後開啟 30 天好友期。',
-                style:
-                    TextStyle(color: Colors.white70, fontSize: 11.5, height: 1.5),
-              )
-            else ...[
-              Text(
-                '• 目標喜好項目：$_targetFavoriteGift（倉庫自充剩餘 $myRemaining 張）',
-                style: TextStyle(
-                  color: myRemaining > 0 ? Colors.white70 : Colors.redAccent,
-                  fontSize: 12,
-                ),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                '• 僅扣除您倉庫中的「自充」可用數量；若 48 小時內未批核，系統將自動退回禮物。',
-                style:
-                    TextStyle(color: Colors.white54, fontSize: 11.5, height: 1.45),
-              ),
             ],
           ],
         ),
@@ -2129,76 +2070,37 @@ class _OtherUserProfileDetailScreenState
             child: const Text('取消', style: TextStyle(color: Colors.white54)),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: _neonRed),
+            style: ElevatedButton.styleFrom(backgroundColor: _neonBlue),
             onPressed: () {
               final bool nextFormer =
                   _relationStatus == 'deleted' || _wasFormerFriend;
-              if (!isNoGiftRequired &&
-                  (myRemaining <= 0 ||
-                      !_shared.consumeSelfCardForGift(_targetFavoriteGift,
-                          quantity: 1))) {
-                Navigator.pop(dialogContext);
-                _openWalletRefresh();
-                return;
-              }
-              final String usedGift =
-                  isNoGiftRequired ? '無需求' : _targetFavoriteGift;
               Navigator.pop(dialogContext);
               setState(() {
                 _wasFormerFriend = nextFormer;
-                _appliedGiftName = usedGift;
                 _relationStatus = 'applied';
               });
               _shared.recordSentFriendRequest(
                 targetUid: targetUid,
                 targetName: targetDisplayName,
-                giftName: usedGift,
                 wasFormerFriend: nextFormer,
                 avatarUrl: avatarUrl,
               );
               _hasMutatedRelation = true;
               _syncFriendRelationToSupabase(
                 status: 'pending',
-                giftName: usedGift,
                 wasFormerFriend: nextFormer,
                 isRespondingToIncoming: false,
               );
               if (!_isDisposed && mounted) {
-                _showFlyBanner(
-                  isNoGiftRequired ? '已送出好友申請' : '已送出$usedGift申請',
-                  accentColor: _neonBlue,
-                );
+                _showFlyBanner('已送出好友申請', accentColor: _neonBlue);
               }
             },
-            child: Text(
-              isNoGiftRequired
-                  ? '確定申請'
-                  : (myRemaining > 0 ? '確定申請' : '前往商城'),
-              style:
-                  const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+            child: const Text(
+              '確定申請',
+              style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildGiftCardThumbnail(String imagePath, String emoji) {
-    return Container(
-      width: 44,
-      height: 44,
-      decoration: BoxDecoration(
-        color: Colors.black38,
-        borderRadius: BorderRadius.circular(10),
-        border:
-            Border.all(color: const Color(0xFFFFD700).withValues(alpha: 0.35)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Image.asset(
-        _cleanAssetPath(imagePath),
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) =>
-            Center(child: Text(emoji, style: const TextStyle(fontSize: 22))),
       ),
     );
   }
@@ -2260,7 +2162,7 @@ class _OtherUserProfileDetailScreenState
   }
 
   Widget _buildSingleInterestsBlock(Color cardBg, List interestCategories) {
-    if (interestCategories.isEmpty || !_shared.showInterestTags) {
+    if (interestCategories.isEmpty || !_targetShowInterestTags) {
       return const SizedBox.shrink();
     }
     return Container(
@@ -2276,8 +2178,8 @@ class _OtherUserProfileDetailScreenState
         children: [
           const Text(
             '愛好標籤',
-            style:
-                TextStyle(color: _neonBlue, fontSize: 16, fontWeight: _thinWeight),
+            style: TextStyle(
+                color: _neonBlue, fontSize: 16, fontWeight: _thinWeight),
           ),
           const SizedBox(height: 12),
           for (var catMap in interestCategories)
@@ -2380,12 +2282,12 @@ class _OtherUserProfileDetailScreenState
       bookmarkedVideosList: const [],
       likedPostsList: const [],
       interestCategories: const [],
-      showActivityRecord: _shared.showActivityRecord,
+      showActivityRecord: _targetShowActivityRecord,
       showInterestTags: false,
       showBottomTabs: false,
       isSelf: false,
-      isFriend: _isFriend,
-      isPrivateDynamicForNonFriends: _shared.privateDynamicForNonFriends,
+      isFriend: _isFriend || !_targetPrivateDynamicForNonFriends,
+      isPrivateDynamicForNonFriends: _targetPrivateDynamicForNonFriends,
       onApplyFriendship: () => _applyForFriendship(context),
     );
   }
@@ -2414,10 +2316,10 @@ class _OtherUserProfileDetailScreenState
       interestCategories: interestCategories,
       showActivityRecord: false,
       showInterestTags: false,
-      showBottomTabs: _shared.showBottomTabs,
+      showBottomTabs: _targetShowBottomTabs,
       isSelf: false,
-      isFriend: _isFriend,
-      isPrivateDynamicForNonFriends: _shared.privateDynamicForNonFriends,
+      isFriend: _isFriend || !_targetPrivateDynamicForNonFriends,
+      isPrivateDynamicForNonFriends: _targetPrivateDynamicForNonFriends,
       onApplyFriendship: () => _applyForFriendship(context),
     );
   }
@@ -2607,6 +2509,100 @@ class _OtherUserProfileDetailScreenState
       textStyle: const TextStyle(
           color: Colors.white, fontSize: 11, fontWeight: _thinWeight),
       child: MouseRegion(cursor: SystemMouseCursors.click, child: textWidget),
+    );
+  }
+
+  Widget _buildRightGenderStyleVideoSlot() {
+    final String coverAsset = _targetFashionCover.trim().isNotEmpty
+        ? _targetFashionCover.trim()
+        : 'assets/images/dress_shop.jpg';
+    final bool isMale = (_profileData['gender'] ?? '男').toString().trim() == '男';
+    final String ownerTitle = isMale ? '他的造型' : '她的造型';
+    return Container(
+      height: 412,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: Colors.black,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _neonBlue.withValues(alpha: 0.25)),
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Image.asset(
+            coverAsset,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) =>
+                Container(color: const Color(0xFF0A0F1D)),
+          ),
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.65),
+                    Colors.black.withValues(alpha: 0.12),
+                    Colors.black.withValues(alpha: 0.55),
+                  ],
+                  stops: const [0.0, 0.5, 1.0],
+                ),
+              ),
+            ),
+          ),
+          _buildTargetFlowOverlay(
+            startT: 0.0,
+            endT: 0.18,
+            peakAlpha: 0.28,
+            borderRadius: 14,
+          ),
+          Align(
+            alignment: Alignment.topCenter,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 14, left: 10, right: 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    ownerTitle,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w400,
+                      letterSpacing: 1.2,
+                      shadows: [
+                        Shadow(
+                          color: _neonBlue.withValues(alpha: 0.85),
+                          blurRadius: 10,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '即將上線',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: _neonYellow,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
+                      letterSpacing: 1.2,
+                      shadows: [
+                        Shadow(
+                          color: Colors.black.withValues(alpha: 0.9),
+                          blurRadius: 8,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -2837,14 +2833,12 @@ class _OtherUserProfileDetailScreenState
                                     _buildStatColumn(
                                       '組局',
                                       _profileData['hostedCount'],
-                                      tooltip:
-                                          '成功發起組局，並於活動滿 6 小時自然解散後累積計入',
+                                      tooltip: '發起組局累積計入',
                                     ),
                                     _buildStatColumn(
                                       '參與',
                                       _profileData['joinedCount'],
-                                      tooltip:
-                                          '報名參加活動，並於現場活動期間完成「掃碼簽到」後累積計入',
+                                      tooltip: '加入組局累積計入',
                                     ),
                                   ],
                                 ),
@@ -2978,144 +2972,7 @@ class _OtherUserProfileDetailScreenState
                           const SizedBox(width: 10),
                           Expanded(
                             flex: 4,
-                            child: GestureDetector(
-                              onTap: () => _showGiftSelectionDialog(context),
-                              child: Container(
-                                height: 412,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(14),
-                                  image: DecorationImage(
-                                    image: AssetImage(
-                                      _cleanAssetPath(
-                                          'assets/images/gift/Gift_seven.png'),
-                                    ),
-                                    fit: BoxFit.cover,
-                                  ),
-                                ),
-                                child: Stack(
-                                  children: [
-                                    const Positioned(
-                                      top: 8,
-                                      left: 12,
-                                      child: Text(
-                                        '🎁 Ta的財庫',
-                                        style: TextStyle(
-                                          color: Colors.white70,
-                                          fontSize: 10,
-                                          fontWeight: _thinWeight,
-                                        ),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      top: 100,
-                                      left: 50,
-                                      child: Text(
-                                        '${_getTargetCabinetCount('搭子月卡')}',
-                                        style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 11,
-                                            fontWeight: _thinWeight),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      top: 100,
-                                      right: 50,
-                                      child: Text(
-                                        '${_getTargetCabinetCount('廣告卡')}',
-                                        style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 11,
-                                            fontWeight: _thinWeight),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      top: 185,
-                                      left: 48,
-                                      child: Text(
-                                        '${_getTargetCabinetCount('奶茶卡')}',
-                                        style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 11,
-                                            fontWeight: _thinWeight),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      top: 185,
-                                      right: 50,
-                                      child: Text(
-                                        '${_getTargetCabinetCount('外賣卡')}',
-                                        style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 11,
-                                            fontWeight: _thinWeight),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      top: 270,
-                                      left: 48,
-                                      child: Text(
-                                        '${_getTargetCabinetCount('名錶卡')}',
-                                        style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 11,
-                                            fontWeight: _thinWeight),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      top: 270,
-                                      right: 50,
-                                      child: Text(
-                                        '${_getTargetCabinetCount('超跑卡')}',
-                                        style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 11,
-                                            fontWeight: _thinWeight),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      top: 367,
-                                      left: 48,
-                                      child: Text(
-                                        '${_getTargetCabinetCount('手袋卡')}',
-                                        style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 11,
-                                            fontWeight: _thinWeight),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      bottom: 8,
-                                      right: 8,
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 7, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color: Colors.black
-                                              .withValues(alpha: 0.6),
-                                          borderRadius: BorderRadius.circular(6),
-                                        ),
-                                        child: const Text(
-                                          '去送禮',
-                                          style: TextStyle(
-                                            color: Color(0xFFFFD700),
-                                            fontSize: 9.5,
-                                            fontWeight: _thinWeight,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    Positioned.fill(
-                                      child: _buildTargetFlowOverlay(
-                                        startT: 0.50,
-                                        endT: 0.64,
-                                        peakAlpha: 0.22,
-                                        borderRadius: 14,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+                            child: _buildRightGenderStyleVideoSlot(),
                           ),
                         ],
                       ),
@@ -3145,7 +3002,7 @@ class _OtherUserProfileDetailScreenState
                           side: BorderSide(
                             color: (_isBlockedUser || _isBlacklistedUser)
                                 ? Colors.white24
-                                : (_isFollowing ? Colors.white54 : _neonRed),
+                                : (_isFollowing ? Colors.white54 : _neonBlue),
                           ),
                           shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(10)),
@@ -3162,14 +3019,14 @@ class _OtherUserProfileDetailScreenState
                           style: TextStyle(
                             color: (_isBlockedUser || _isBlacklistedUser)
                                 ? Colors.white38
-                                : (_isFollowing ? Colors.white70 : _neonRed),
+                                : (_isFollowing ? Colors.white70 : _neonBlue),
                             fontWeight: _thinWeight,
                             fontSize: 12.5,
                           ),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 12),
                     Expanded(
                       flex: _relationStatus == 'received' &&
                               !_isBlockedUser &&
@@ -3177,26 +3034,6 @@ class _OtherUserProfileDetailScreenState
                           ? 2
                           : 1,
                       child: _buildRelationActionButton(context),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: _neonRed,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10)),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                        ),
-                        onPressed: () => _showGiftSelectionDialog(context),
-                        child: const Text(
-                          '尊榮送禮',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: _thinWeight,
-                            fontSize: 12.5,
-                          ),
-                        ),
-                      ),
                     ),
                   ],
                 ),
@@ -3240,9 +3077,9 @@ class _OtherUserProfileDetailScreenState
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           padding: const EdgeInsets.symmetric(vertical: 12),
         ),
-        onPressed: () => _refundAppliedGift(context),
+        onPressed: () => _cancelAppliedRequest(context),
         child: const Text(
-          '已申請 · 退回',
+          '已申請 · 取消',
           style: TextStyle(
             color: Color(0xFFFFD700),
             fontWeight: _thinWeight,
@@ -3347,148 +3184,19 @@ class _OtherUserProfileDetailScreenState
       ),
     );
   }
-
-  void _showGiftSelectionDialog(BuildContext context) {
-    final String targetDisplayName = _resolveTargetDisplayName();
-    final availableGifts = [
-      for (var item in _shared.giftAssets)
-        if (item is Map && ((item['self'] as int?) ?? 0) > 0)
-          {
-            'name': item['title'].toString(),
-            'image': item['image'].toString(),
-            'emoji': item['emoji'].toString(),
-            'selfCount': (item['self'] as int?) ?? 0,
-          },
-    ];
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF1E1E26),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '向 $targetDisplayName 尊榮送禮（自充可用）',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 10),
-              availableGifts.isEmpty
-                  ? const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 20),
-                      child: Center(
-                        child: Text(
-                          '您的倉庫中目前沒有可贈送的自充禮物卡，請先前往商城兌換！',
-                          style: TextStyle(color: Colors.white54, fontSize: 12),
-                        ),
-                      ),
-                    )
-                  : ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxHeight: MediaQuery.of(context).size.height * 0.36,
-                      ),
-                      child: ListView.separated(
-                        shrinkWrap: true,
-                        itemCount: availableGifts.length,
-                        separatorBuilder: (_, __) =>
-                            const Divider(color: Colors.white10, height: 1),
-                        itemBuilder: (context, index) {
-                          final gift = availableGifts[index];
-                          final String giftName = gift['name'].toString();
-                          return ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                                vertical: 4, horizontal: 4),
-                            leading: _buildGiftCardThumbnail(
-                              gift['image'].toString(),
-                              gift['emoji'].toString(),
-                            ),
-                            title: Text(
-                              giftName,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            subtitle: Text(
-                              '自充剩餘可用數量: ${gift['selfCount']}',
-                              style: const TextStyle(
-                                  color: Colors.white54, fontSize: 11),
-                            ),
-                            trailing: ElevatedButton(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: _neonRed,
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 14, vertical: 6),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(18),
-                                ),
-                              ),
-                              onPressed: () =>
-                                  _sendGiftOptimistic(context, giftName),
-                              child: const Text(
-                                '贈送',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-              const SizedBox(height: 4),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () {
-                      Navigator.pop(context);
-                      _openWalletRefresh();
-                    },
-                    child: const Text(
-                      '前往商城補充禮物',
-                      style: TextStyle(color: Color(0xFFFFD700), fontSize: 12),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text(
-                      '關閉',
-                      style: TextStyle(color: Colors.white54, fontSize: 12),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _ProfileTechStreamLinesPainter extends CustomPainter {
   final double progress;
   final bool isLeaving;
   final Color accentColor;
+
   _ProfileTechStreamLinesPainter({
     required this.progress,
     required this.isLeaving,
     required this.accentColor,
   });
+
   @override
   void paint(Canvas canvas, Size size) {
     final double w = size.width;

@@ -117,7 +117,6 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
   XFile? _localCoverFile;
   Uint8List? _localCoverBytes;
   double _coverScale = 1.0;
-
   String _currentVideoUrl = '';
   XFile? _localVideoFile;
   double _videoScale = 1.0;
@@ -126,6 +125,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
   bool _isNaturalExpired = false;
   bool _isNoticeExpanded = false;
   late String _noticeText;
+
   final List _pendingApplicants = [];
   late List _membersList;
   final Map<String, String> _avatarUrlByUserKey = {};
@@ -153,10 +153,10 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
     try {
       final rows = await _supabase
           .from('groups')
-          .select('id, status, is_dismissed, event_date, start_time, group_members');
+          .select(
+              'id, status, is_dismissed, event_date, start_time, group_members');
       int count = 0;
       for (final raw in rows) {
-        if (raw is! Map) continue;
         final statusVal = (raw['status'] ?? '').toString().trim();
         if (raw['is_dismissed'] == true || statusVal == 'dismissed') {
           continue;
@@ -165,7 +165,8 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
           (raw['event_date'] ?? '').toString(),
           (raw['start_time'] ?? '').toString(),
         );
-        if (dt != null && !DateTime.now().isBefore(dt.add(const Duration(hours: 6)))) {
+        if (dt != null &&
+            !DateTime.now().isBefore(dt.add(const Duration(hours: 6)))) {
           continue;
         }
         final List mList = (raw['group_members'] as List?) ?? const [];
@@ -201,7 +202,8 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
 
   void _checkNaturalExpiration(String dateStr, String timeStr) {
     final dt = _parseEventDateTime(dateStr, timeStr);
-    if (dt != null && !DateTime.now().isBefore(dt.add(const Duration(hours: 6)))) {
+    if (dt != null &&
+        !DateTime.now().isBefore(dt.add(const Duration(hours: 6)))) {
       _isNaturalExpired = true;
     }
   }
@@ -562,6 +564,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
       _noticeText =
           dbNotice.trim().isNotEmpty ? dbNotice : _buildInitialNoticeText();
     }
+
     if (triggerSetState && mounted) {
       setState(applyState);
     } else {
@@ -900,7 +903,8 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
     for (var m in _membersList) {
       if (m is Map) {
         final roleStr = (m['role'] ?? '').toString();
-        if (roleStr.contains('群主') || roleStr.toUpperCase().contains('MASTER')) {
+        if (roleStr.contains('群主') ||
+            roleStr.toUpperCase().contains('MASTER')) {
           return m;
         }
       }
@@ -1247,8 +1251,9 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
         (_enrolledCount - femaleCount).clamp(0, _enrolledCount);
     final double femaleRatio =
         _enrolledCount > 0 ? (femaleCount / _enrolledCount).clamp(0.0, 1.0) : 1.0;
-    final bool hasPendingBadge =
-        _isHostOrAdmin && _approvalAfterFiveEnabled && _pendingApplicants.isNotEmpty;
+    final bool hasPendingBadge = _isHostOrAdmin &&
+        _approvalAfterFiveEnabled &&
+        _pendingApplicants.isNotEmpty;
     final hostProfile = _getCurrentHostProfile();
     final String hostName = (hostProfile['name'] ?? '群主').toString();
     final currentAdminItems = _getCurrentAdminItems();
@@ -1496,8 +1501,8 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
                               _buildInfoRow(FontAwesomeIcons.clock,
                                   '開始時間：$_currentStartTime'),
                               const SizedBox(height: 4),
-                              _buildInfoRow(
-                                  FontAwesomeIcons.calendarDay, '日期：$_currentDate'),
+                              _buildInfoRow(FontAwesomeIcons.calendarDay,
+                                  '日期：$_currentDate'),
                               const SizedBox(height: 4),
                               _buildInfoRow(
                                 FontAwesomeIcons.coins,
@@ -2031,6 +2036,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         GestureDetector(
+                          behavior: HitTestBehavior.opaque,
                           onTap: () => _navigateToProfile(context,
                               name: hostName, memberMap: hostProfile),
                           child: Column(

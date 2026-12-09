@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
-import 'app_shared_state.dart';
 import 'friends_screen.dart';
 import 'group_detail_screen.dart';
 
 // -----------------------------------------------------------------------------
 // 通知中心頁面 (notifications_screen.dart)
-// 集中顯示：48h 自動退禮、好友申請/月卡格位解鎖、門檻調整、組局與6h解散動態
+// 集中顯示：好友申請/格位說明、組局與 6 小時自動解散動態
 // -----------------------------------------------------------------------------
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
@@ -15,9 +14,7 @@ class NotificationsScreen extends StatefulWidget {
 }
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
-  final AppSharedState _shared = AppSharedState.instance;
-  String _selectedFilter = '全部'; // 全部、未讀、退禮、好友/組局
-
+  String _selectedFilter = '全部'; // 全部、未讀、好友/組局
   late List _notifications;
 
   @override
@@ -30,33 +27,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     return [
       {
         'id': 'n_1',
-        'category': '退禮',
-        'title': '48 小時未批自動退回禮物',
-        'body': '「阿江」的好友申請逾 48 小時未批核，已自動退回廣告卡 x1。',
-        'time': '剛剛',
+        'category': '好友/組局',
+        'title': '好友格位與容量說明',
+        'body': '好友前 5 格免費，第 6~10 格可依需求解鎖開啟。',
+        'time': '1 小時前',
         'unread': true,
         'target': 'friends',
       },
       {
         'id': 'n_2',
-        'category': '退禮',
-        'title': '被申請逾時退禮提醒',
-        'body': '「阿森」的被申請逾 48 小時未批核，附帶外賣卡 x1 已自動退回。',
-        'time': '15 分鐘前',
-        'unread': true,
-        'target': 'friends',
-      },
-      {
-        'id': 'n_3',
-        'category': '好友/組局',
-        'title': '被申請門檻與好友格位說明',
-        'body': '目前被申請門檻為「${_shared.favoriteGift}」；好友前 5 格免費，第 6~10 格各 1 張月卡開啟。',
-        'time': '1 小時前',
-        'unread': false,
-        'target': 'friends',
-      },
-      {
-        'id': 'n_4',
         'category': '好友/組局',
         'title': '組局 6 小時自動解散規則生效中',
         'body': '組局開始後滿 6 小時將自動解散下架，大廳與短視頻流同步更新。',
@@ -73,9 +52,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       final Map m = item as Map;
       final bool isUnread = m['unread'] == true;
       final String cat = (m['category'] ?? '').toString();
-
       if (_selectedFilter == '未讀' && !isUnread) continue;
-      if (_selectedFilter == '退禮' && cat != '退禮') continue;
       if (_selectedFilter == '好友/組局' && cat != '好友/組局') continue;
       result.add(m);
     }
@@ -152,7 +129,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Row(
-              children: ['全部', '未讀', '退禮', '好友/組局'].map((tab) {
+              children: ['全部', '未讀', '好友/組局'].map((tab) {
                 final bool active = _selectedFilter == tab;
                 return GestureDetector(
                   onTap: () => setState(() => _selectedFilter = tab),
@@ -203,7 +180,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                       final String body = (m['body'] ?? '').toString();
                       final String time = (m['time'] ?? '').toString();
                       final String cat = (m['category'] ?? '').toString();
-
                       return GestureDetector(
                         onTap: () => _onTapNotification(m),
                         child: Container(

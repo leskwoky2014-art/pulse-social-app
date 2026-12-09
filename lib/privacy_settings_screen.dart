@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_shared_state.dart';
 
 // -----------------------------------------------------------------------------
-// 帳號與隱私權限設定頁面 (privacy_settings_screen.dart) - 統一共享狀態版
+// 帳號與隱私權限設定頁面 (privacy_settings_screen.dart) - 雲端同步完整版
 // -----------------------------------------------------------------------------
 class PrivacySettingsScreen extends StatefulWidget {
   const PrivacySettingsScreen({super.key});
@@ -13,6 +14,62 @@ class PrivacySettingsScreen extends StatefulWidget {
 
 class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
   final AppSharedState _shared = AppSharedState.instance;
+  final SupabaseClient _supabase = Supabase.instance.client;
+
+  Future<void> _syncPrivacyToSupabase() async {
+    final String uid = _shared.resolveActiveUserIdentity().trim();
+    if (uid.isEmpty) return;
+    try {
+      await _supabase.from('profiles').update({
+        'show_birthday_constellation': _shared.showBirthdayConstellation,
+        'show_activity_record': _shared.showActivityRecord,
+        'show_interest_tags': _shared.showInterestTags,
+        'show_bottom_tabs': _shared.showBottomTabs,
+        'private_dynamic_for_non_friends': _shared.privateDynamicForNonFriends,
+        'search_by_id': _shared.searchById,
+        'recommend_to_nearby': _shared.recommendToNearby,
+      }).eq('id', uid);
+      _shared.notifyStateChanged();
+    } catch (e) {
+      debugPrint('❌ 同步隱私設定至 Supabase 失敗: $e');
+    }
+  }
+
+  void _onTogglePrivacy(VoidCallback applyLocal) {
+    setState(applyLocal);
+    _syncPrivacyToSupabase();
+  }
+
+  Widget _buildPrivacySwitch({
+    required IconData icon,
+    required Color iconColor,
+    required String title,
+    String? subtitle,
+    required bool value,
+    required Color activeColor,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: SwitchListTile(
+        secondary: Icon(icon, color: iconColor, size: 20),
+        title: Text(
+          title,
+          style: const TextStyle(color: Colors.white, fontSize: 13),
+        ),
+        subtitle: subtitle != null
+            ? Text(
+                subtitle,
+                style: const TextStyle(color: Colors.white38, fontSize: 10.5),
+              )
+            : null,
+        value: value,
+        activeTrackColor: activeColor.withValues(alpha: 0.55),
+        activeThumbColor: activeColor,
+        onChanged: onChanged,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -68,7 +125,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                             ),
                             SizedBox(height: 4),
                             Text(
-                              '平台所有非黑名單用戶均可自由申請（搭配喜好項目禮品送禮加好友）。',
+                              '平台所有非黑名單用戶均可自由申請成為 30 天好友。',
                               style: TextStyle(color: Colors.white54, fontSize: 11, height: 1.4),
                             ),
                           ],
@@ -78,13 +135,15 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                   ),
                 ),
                 const Divider(color: Colors.white10, height: 1),
-                SwitchListTile(
-                  secondary: const Icon(Icons.lock_outline, color: Color(0xFFFFD700), size: 20),
-                  title: const Text('非好友時鎖定動態（申請好友後解鎖）', style: TextStyle(color: Colors.white, fontSize: 13)),
-                  subtitle: const Text('關閉後，非好友也可瀏覽公開動態', style: TextStyle(color: Colors.white38, fontSize: 10.5)),
+                _buildPrivacySwitch(
+                  icon: Icons.lock_outline,
+                  iconColor: const Color(0xFFFFD700),
+                  title: '非好友時鎖定動態（申請好友後解鎖）',
+                  subtitle: '關閉後，非好友也可瀏覽公開動態',
                   value: _shared.privateDynamicForNonFriends,
                   activeColor: primaryColor,
-                  onChanged: (val) => setState(() => _shared.privateDynamicForNonFriends = val),
+                  onChanged: (val) =>
+                      _onTogglePrivacy(() => _shared.privateDynamicForNonFriends = val),
                 ),
               ],
             ),
@@ -95,11 +154,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
             '個人主頁展示隱私',
             style: TextStyle(color: Colors.white54, fontSize: 12, fontWeight: FontWeight.bold),
           ),
-          const SizedBox(height: 6),
-          const Text(
-            '💡 禮物廚櫃與四維評分（信用／豪氣／活躍／氣質）為公開對比與群主出席評估依據，維持公開展示。',
-            style: TextStyle(color: Color(0xFFFFD700), fontSize: 10.5, height: 1.3),
-          ),
           const SizedBox(height: 8),
           Container(
             decoration: BoxDecoration(
@@ -109,36 +163,44 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
             ),
             child: Column(
               children: [
-                SwitchListTile(
-                  secondary: const Icon(Icons.cake_outlined, color: Colors.white70, size: 20),
-                  title: const Text('在主頁展示出生日期、星座、生肖', style: TextStyle(color: Colors.white, fontSize: 13)),
+                _buildPrivacySwitch(
+                  icon: Icons.cake_outlined,
+                  iconColor: Colors.white70,
+                  title: '在主頁展示出生日期、星座、生肖',
                   value: _shared.showBirthdayConstellation,
                   activeColor: primaryColor,
-                  onChanged: (val) => setState(() => _shared.showBirthdayConstellation = val),
+                  onChanged: (val) =>
+                      _onTogglePrivacy(() => _shared.showBirthdayConstellation = val),
                 ),
                 const Divider(color: Colors.white10, height: 1),
-                SwitchListTile(
-                  secondary: const Icon(Icons.event_note, color: Colors.white70, size: 20),
-                  title: const Text('在主頁公開顯示近期活動與參與紀錄', style: TextStyle(color: Colors.white, fontSize: 13)),
+                _buildPrivacySwitch(
+                  icon: Icons.event_note,
+                  iconColor: Colors.white70,
+                  title: '在主頁公開顯示近期活動與參與紀錄',
                   value: _shared.showActivityRecord,
                   activeColor: primaryColor,
-                  onChanged: (val) => setState(() => _shared.showActivityRecord = val),
+                  onChanged: (val) =>
+                      _onTogglePrivacy(() => _shared.showActivityRecord = val),
                 ),
                 const Divider(color: Colors.white10, height: 1),
-                SwitchListTile(
-                  secondary: const Icon(Icons.local_offer_outlined, color: Colors.white70, size: 20),
-                  title: const Text('在主頁公開顯示愛好標籤', style: TextStyle(color: Colors.white, fontSize: 13)),
+                _buildPrivacySwitch(
+                  icon: Icons.local_offer_outlined,
+                  iconColor: Colors.white70,
+                  title: '在主頁公開顯示愛好標籤',
                   value: _shared.showInterestTags,
                   activeColor: primaryColor,
-                  onChanged: (val) => setState(() => _shared.showInterestTags = val),
+                  onChanged: (val) =>
+                      _onTogglePrivacy(() => _shared.showInterestTags = val),
                 ),
                 const Divider(color: Colors.white10, height: 1),
-                SwitchListTile(
-                  secondary: const Icon(Icons.tab_outlined, color: Colors.white70, size: 20),
-                  title: const Text('在主頁顯示底部四個 Tab（動態/活動/收藏/喜歡）', style: TextStyle(color: Colors.white, fontSize: 13)),
+                _buildPrivacySwitch(
+                  icon: Icons.tab_outlined,
+                  iconColor: Colors.white70,
+                  title: '在主頁顯示底部四個 Tab（動態/活動/收藏/喜歡）',
                   value: _shared.showBottomTabs,
                   activeColor: primaryColor,
-                  onChanged: (val) => setState(() => _shared.showBottomTabs = val),
+                  onChanged: (val) =>
+                      _onTogglePrivacy(() => _shared.showBottomTabs = val),
                 ),
               ],
             ),
@@ -158,20 +220,24 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
             ),
             child: Column(
               children: [
-                SwitchListTile(
-                  secondary: const Icon(Icons.search, color: Colors.white70, size: 20),
-                  title: const Text('允許透過會員 ID 搜尋到我', style: TextStyle(color: Colors.white, fontSize: 13)),
+                _buildPrivacySwitch(
+                  icon: Icons.search,
+                  iconColor: Colors.white70,
+                  title: '允許透過會員 ID 搜尋到我',
                   value: _shared.searchById,
                   activeColor: primaryColor,
-                  onChanged: (val) => setState(() => _shared.searchById = val),
+                  onChanged: (val) =>
+                      _onTogglePrivacy(() => _shared.searchById = val),
                 ),
                 const Divider(color: Colors.white10, height: 1),
-                SwitchListTile(
-                  secondary: const Icon(Icons.explore_outlined, color: Colors.white70, size: 20),
-                  title: const Text('允許將我推薦給附近的人 / 廣場推薦', style: TextStyle(color: Colors.white, fontSize: 13)),
+                _buildPrivacySwitch(
+                  icon: Icons.explore_outlined,
+                  iconColor: Colors.white70,
+                  title: '允許將我推薦給附近的人 / 廣場推薦',
                   value: _shared.recommendToNearby,
                   activeColor: primaryColor,
-                  onChanged: (val) => setState(() => _shared.recommendToNearby = val),
+                  onChanged: (val) =>
+                      _onTogglePrivacy(() => _shared.recommendToNearby = val),
                 ),
               ],
             ),

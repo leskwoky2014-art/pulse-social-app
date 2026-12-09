@@ -18,7 +18,6 @@ class RankingScreen extends StatefulWidget {
 
 class _RankingScreenState extends State<RankingScreen> {
   final AppSharedState _shared = AppSharedState.instance;
-
   String _selectedBoard = '帝王榜'; // '帝王榜', '氣質榜', '熱鬧榜', '群主榜'
   String _selectedPeriod = '本年'; // '今日', '本周', '本月', '本年'
   String _selectedRegion = '雙城'; // '雙城', '香港', '深圳'
@@ -31,10 +30,10 @@ class _RankingScreenState extends State<RankingScreen> {
 
   String _getBoardRuleDesc() {
     if (_selectedBoard == '帝王榜') {
-      return '私聊、群組、好友主頁及加好友成功通過之送禮皆計入積分；本年榜首榮膺「一帝」';
+      return '私聊、群組與好友主頁互動皆計入積分；本年榜首榮膺「一帝」';
     }
     if (_selectedBoard == '氣質榜') {
-      return '群組收禮以掃碼簽到作準，好友以接受申請作準；本年榜首榮膺「第一男神/女神」';
+      return '群組以掃碼簽到作準，好友以接受申請作準；本年榜首榮膺「第一男神/女神」';
     }
     if (_selectedBoard == '熱鬧榜') {
       return '以群組訊息數量計算熱鬧積分；本年榜首榮膺區域熱鬧霸主';
@@ -90,89 +89,87 @@ class _RankingScreenState extends State<RankingScreen> {
     if (board == '帝王榜') {
       if (region == '香港') {
         return [
-          {'userId': 'user_chahua_001', 'name': '茶花 🤍', 'region': '香港', 'slogan': '三分天下', 'subtitle': '尖沙咀·私聊與群組送禮', 'score': 3800 * mult, 'isGroupTarget': false},
-          {'userId': 'u_206', 'name': 'Roy', 'region': '香港', 'slogan': '微醺豪氣', 'subtitle': '香港·加好友通過送禮', 'score': 2650 * mult, 'isGroupTarget': false},
-          {'userId': 'u_208', 'name': 'C霖', 'region': '香港', 'slogan': '夜場常客', 'subtitle': '香港·私聊心意送禮', 'score': 1480 * mult, 'isGroupTarget': false},
-          {'userId': 'u_213', 'name': '阿初', 'region': '香港', 'slogan': '', 'subtitle': '香港·好友申請送禮', 'score': 1260 * mult, 'isGroupTarget': false},
-          {'userId': 'u_215', 'name': '小颯', 'region': '香港', 'slogan': '', 'subtitle': '香港·夜場聚會送禮', 'score': 980 * mult, 'isGroupTarget': false},
-          {'userId': 'u_217', 'name': 'Mino', 'region': '香港', 'slogan': '', 'subtitle': '香港·粵語歌友會送禮', 'score': 740 * mult, 'isGroupTarget': false},
-          {'userId': 'u_hk_7', 'name': '阿朗', 'region': '香港', 'slogan': '', 'subtitle': '旺角·清吧組局送禮', 'score': 690 * mult, 'isGroupTarget': false},
-          {'userId': 'u_hk_8', 'name': 'Kenji', 'region': '香港', 'slogan': '', 'subtitle': '銅鑼灣·品酒局送禮', 'score': 610 * mult, 'isGroupTarget': false},
-          {'userId': 'u_hk_9', 'name': 'Bobo', 'region': '香港', 'slogan': '', 'subtitle': '尖沙咀·派對互動送禮', 'score': 540 * mult, 'isGroupTarget': false},
-          {'userId': 'u_hk_10', 'name': 'Leo', 'region': '香港', 'slogan': '', 'subtitle': '沙田·好友主頁送禮', 'score': 480 * mult, 'isGroupTarget': false},
+          {'userId': 'user_chahua_001', 'name': '茶花 🤍', 'region': '香港', 'slogan': '三分天下', 'subtitle': '尖沙咀·私聊與群組互動', 'score': 3800 * mult, 'isGroupTarget': false},
+          {'userId': 'u_206', 'name': 'Roy', 'region': '香港', 'slogan': '微醺豪氣', 'subtitle': '香港·好友互動活躍', 'score': 2650 * mult, 'isGroupTarget': false},
+          {'userId': 'u_208', 'name': 'C霖', 'region': '香港', 'slogan': '夜場常客', 'subtitle': '香港·私聊心意互動', 'score': 1480 * mult, 'isGroupTarget': false},
+          {'userId': 'u_213', 'name': '阿初', 'region': '香港', 'slogan': '', 'subtitle': '香港·好友申請互動', 'score': 1260 * mult, 'isGroupTarget': false},
+          {'userId': 'u_215', 'name': '小颯', 'region': '香港', 'slogan': '', 'subtitle': '香港·夜場聚會互動', 'score': 980 * mult, 'isGroupTarget': false},
+          {'userId': 'u_217', 'name': 'Mino', 'region': '香港', 'slogan': '', 'subtitle': '香港·粵語歌友會互動', 'score': 740 * mult, 'isGroupTarget': false},
+          {'userId': 'u_hk_7', 'name': '阿朗', 'region': '香港', 'slogan': '', 'subtitle': '旺角·清吧組局互動', 'score': 690 * mult, 'isGroupTarget': false},
+          {'userId': 'u_hk_8', 'name': 'Kenji', 'region': '香港', 'slogan': '', 'subtitle': '銅鑼灣·品酒局互動', 'score': 610 * mult, 'isGroupTarget': false},
+          {'userId': 'u_hk_9', 'name': 'Bobo', 'region': '香港', 'slogan': '', 'subtitle': '尖沙咀·派對互動', 'score': 540 * mult, 'isGroupTarget': false},
+          {'userId': 'u_hk_10', 'name': 'Leo', 'region': '香港', 'slogan': '', 'subtitle': '沙田·好友主頁互動', 'score': 480 * mult, 'isGroupTarget': false},
         ];
       }
       if (region == '深圳') {
         return [
-          {'userId': 'u_205', 'name': '发财', 'region': '深圳', 'slogan': '無獨有偶', 'subtitle': '深圳·好友主頁與群內送禮', 'score': 3420 * mult, 'isGroupTarget': false},
-          {'userId': 'u_207', 'name': '陈总', 'region': '深圳', 'slogan': '福田豪客', 'subtitle': '深圳·群組派對送禮', 'score': 1920 * mult, 'isGroupTarget': false},
-          {'userId': 'u_214', 'name': '阿江', 'region': '深圳', 'slogan': '南山老友', 'subtitle': '深圳·組局現場送禮', 'score': 1120 * mult, 'isGroupTarget': false},
-          {'userId': 'u_216', 'name': 'Kayla', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·美食搭子送禮', 'score': 860 * mult, 'isGroupTarget': false},
-          {'userId': 'u_sz_5', 'name': '阿豪', 'region': '深圳', 'slogan': '', 'subtitle': '福田·歡唱局送禮', 'score': 770 * mult, 'isGroupTarget': false},
-          {'userId': 'u_sz_6', 'name': 'Vivi', 'region': '深圳', 'slogan': '', 'subtitle': '南山·探店互動送禮', 'score': 680 * mult, 'isGroupTarget': false},
-          {'userId': 'u_sz_7', 'name': '強哥', 'region': '深圳', 'slogan': '', 'subtitle': '羅湖·好友申請送禮', 'score': 620 * mult, 'isGroupTarget': false},
-          {'userId': 'u_sz_8', 'name': 'Yuki', 'region': '深圳', 'slogan': '', 'subtitle': '龍華·聚會現場送禮', 'score': 550 * mult, 'isGroupTarget': false},
-          {'userId': 'u_sz_9', 'name': '阿俊', 'region': '深圳', 'slogan': '', 'subtitle': '寶安·桌遊局送禮', 'score': 490 * mult, 'isGroupTarget': false},
-          {'userId': 'u_sz_10', 'name': 'Sora', 'region': '深圳', 'slogan': '', 'subtitle': '光明·搭子互動送禮', 'score': 430 * mult, 'isGroupTarget': false},
+          {'userId': 'u_205', 'name': '发财', 'region': '深圳', 'slogan': '無獨有偶', 'subtitle': '深圳·好友主頁與群內互動', 'score': 3420 * mult, 'isGroupTarget': false},
+          {'userId': 'u_207', 'name': '陈总', 'region': '深圳', 'slogan': '福田豪客', 'subtitle': '深圳·群組派對互動', 'score': 1920 * mult, 'isGroupTarget': false},
+          {'userId': 'u_214', 'name': '阿江', 'region': '深圳', 'slogan': '南山老友', 'subtitle': '深圳·組局現場互動', 'score': 1120 * mult, 'isGroupTarget': false},
+          {'userId': 'u_216', 'name': 'Kayla', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·美食搭子互動', 'score': 860 * mult, 'isGroupTarget': false},
+          {'userId': 'u_sz_5', 'name': '阿豪', 'region': '深圳', 'slogan': '', 'subtitle': '福田·歡唱局互動', 'score': 770 * mult, 'isGroupTarget': false},
+          {'userId': 'u_sz_6', 'name': 'Vivi', 'region': '深圳', 'slogan': '', 'subtitle': '南山·探店互動', 'score': 680 * mult, 'isGroupTarget': false},
+          {'userId': 'u_sz_7', 'name': '強哥', 'region': '深圳', 'slogan': '', 'subtitle': '羅湖·好友申請互動', 'score': 620 * mult, 'isGroupTarget': false},
+          {'userId': 'u_sz_8', 'name': 'Yuki', 'region': '深圳', 'slogan': '', 'subtitle': '龍華·聚會現場互動', 'score': 550 * mult, 'isGroupTarget': false},
+          {'userId': 'u_sz_9', 'name': '阿俊', 'region': '深圳', 'slogan': '', 'subtitle': '寶安·桌遊局互動', 'score': 490 * mult, 'isGroupTarget': false},
+          {'userId': 'u_sz_10', 'name': 'Sora', 'region': '深圳', 'slogan': '', 'subtitle': '光明·搭子互動', 'score': 430 * mult, 'isGroupTarget': false},
         ];
       }
       return [
-        {'userId': 'user_chahua_001', 'name': '茶花 🤍', 'region': '香港', 'slogan': '三分天下', 'subtitle': '尖沙咀·私聊與群組送禮', 'score': 3800 * mult, 'isGroupTarget': false},
-        {'userId': 'u_205', 'name': '发财', 'region': '深圳', 'slogan': '無獨有偶', 'subtitle': '深圳·好友主頁與群內送禮', 'score': 3420 * mult, 'isGroupTarget': false},
-        {'userId': 'u_206', 'name': 'Roy', 'region': '香港', 'slogan': '微醺豪氣', 'subtitle': '香港·加好友通過送禮', 'score': 2650 * mult, 'isGroupTarget': false},
-        {'userId': 'u_207', 'name': '陈总', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·群組派對送禮', 'score': 1920 * mult, 'isGroupTarget': false},
-        {'userId': 'u_208', 'name': 'C霖', 'region': '香港', 'slogan': '', 'subtitle': '香港·私聊心意送禮', 'score': 1480 * mult, 'isGroupTarget': false},
-        {'userId': 'u_213', 'name': '阿初', 'region': '香港', 'slogan': '', 'subtitle': '香港·好友申請送禮', 'score': 1260 * mult, 'isGroupTarget': false},
-        {'userId': 'u_214', 'name': '阿江', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·組局現場送禮', 'score': 1120 * mult, 'isGroupTarget': false},
-        {'userId': 'u_215', 'name': '小颯', 'region': '香港', 'slogan': '', 'subtitle': '香港·夜場聚會送禮', 'score': 980 * mult, 'isGroupTarget': false},
-        {'userId': 'u_216', 'name': 'Kayla', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·美食搭子送禮', 'score': 860 * mult, 'isGroupTarget': false},
-        {'userId': 'u_217', 'name': 'Mino', 'region': '香港', 'slogan': '', 'subtitle': '香港·粵語歌友會送禮', 'score': 740 * mult, 'isGroupTarget': false},
+        {'userId': 'user_chahua_001', 'name': '茶花 🤍', 'region': '香港', 'slogan': '三分天下', 'subtitle': '尖沙咀·私聊與群組互動', 'score': 3800 * mult, 'isGroupTarget': false},
+        {'userId': 'u_205', 'name': '发财', 'region': '深圳', 'slogan': '無獨有偶', 'subtitle': '深圳·好友主頁與群內互動', 'score': 3420 * mult, 'isGroupTarget': false},
+        {'userId': 'u_206', 'name': 'Roy', 'region': '香港', 'slogan': '微醺豪氣', 'subtitle': '香港·好友互動活躍', 'score': 2650 * mult, 'isGroupTarget': false},
+        {'userId': 'u_207', 'name': '陈总', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·群組派對互動', 'score': 1920 * mult, 'isGroupTarget': false},
+        {'userId': 'u_208', 'name': 'C霖', 'region': '香港', 'slogan': '', 'subtitle': '香港·私聊心意互動', 'score': 1480 * mult, 'isGroupTarget': false},
+        {'userId': 'u_213', 'name': '阿初', 'region': '香港', 'slogan': '', 'subtitle': '香港·好友申請互動', 'score': 1260 * mult, 'isGroupTarget': false},
+        {'userId': 'u_214', 'name': '阿江', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·組局現場互動', 'score': 1120 * mult, 'isGroupTarget': false},
+        {'userId': 'u_215', 'name': '小颯', 'region': '香港', 'slogan': '', 'subtitle': '香港·夜場聚會互動', 'score': 980 * mult, 'isGroupTarget': false},
+        {'userId': 'u_216', 'name': 'Kayla', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·美食搭子互動', 'score': 860 * mult, 'isGroupTarget': false},
+        {'userId': 'u_217', 'name': 'Mino', 'region': '香港', 'slogan': '', 'subtitle': '香港·粵語歌友會互動', 'score': 740 * mult, 'isGroupTarget': false},
       ];
     }
-
     if (board == '氣質榜') {
       if (region == '香港') {
         return [
-          {'userId': 'u_201', 'name': 'Miko 🌸', 'region': '香港', 'slogan': '風華絕代', 'subtitle': '香港·簽到解鎖與好友收禮', 'score': 4200 * mult, 'isGroupTarget': false},
-          {'userId': 'u_210', 'name': 'Maggie', 'region': '香港', 'slogan': '優雅格調', 'subtitle': '香港·好友申請通過收禮', 'score': 2580 * mult, 'isGroupTarget': false},
-          {'userId': 'u_212', 'name': 'Czy', 'region': '香港', 'slogan': '甜美知性', 'subtitle': '香港·私聊與好友收禮', 'score': 1340 * mult, 'isGroupTarget': false},
-          {'userId': 'u_219', 'name': '小彩雲', 'region': '香港', 'slogan': '', 'subtitle': '香港·常聚活動收禮', 'score': 1050 * mult, 'isGroupTarget': false},
-          {'userId': 'u_221', 'name': 'Mia', 'region': '香港', 'slogan': '', 'subtitle': '香港·主頁好友收禮', 'score': 810 * mult, 'isGroupTarget': false},
-          {'userId': 'u_hk_q6', 'name': 'Chloe', 'region': '香港', 'slogan': '', 'subtitle': '尖沙咀·微醺聚會收禮', 'score': 660 * mult, 'isGroupTarget': false},
-          {'userId': 'u_hk_q7', 'name': 'Yoyo', 'region': '香港', 'slogan': '', 'subtitle': '銅鑼灣·下午茶收禮', 'score': 590 * mult, 'isGroupTarget': false},
-          {'userId': 'u_hk_q8', 'name': 'Iris', 'region': '香港', 'slogan': '', 'subtitle': '旺角·歌友局收禮', 'score': 520 * mult, 'isGroupTarget': false},
-          {'userId': 'u_hk_q9', 'name': 'Nana', 'region': '香港', 'slogan': '', 'subtitle': '中環·品酒夜收禮', 'score': 460 * mult, 'isGroupTarget': false},
-          {'userId': 'u_hk_q10', 'name': 'Bella', 'region': '香港', 'slogan': '', 'subtitle': '沙田·好友互動收禮', 'score': 410 * mult, 'isGroupTarget': false},
+          {'userId': 'u_201', 'name': 'Miko 🌸', 'region': '香港', 'slogan': '風華絕代', 'subtitle': '香港·簽到與好友互動', 'score': 4200 * mult, 'isGroupTarget': false},
+          {'userId': 'u_210', 'name': 'Maggie', 'region': '香港', 'slogan': '優雅格調', 'subtitle': '香港·好友申請通過互動', 'score': 2580 * mult, 'isGroupTarget': false},
+          {'userId': 'u_212', 'name': 'Czy', 'region': '香港', 'slogan': '甜美知性', 'subtitle': '香港·私聊與好友互動', 'score': 1340 * mult, 'isGroupTarget': false},
+          {'userId': 'u_219', 'name': '小彩雲', 'region': '香港', 'slogan': '', 'subtitle': '香港·常聚活動互動', 'score': 1050 * mult, 'isGroupTarget': false},
+          {'userId': 'u_221', 'name': 'Mia', 'region': '香港', 'slogan': '', 'subtitle': '香港·主頁好友互動', 'score': 810 * mult, 'isGroupTarget': false},
+          {'userId': 'u_hk_q6', 'name': 'Chloe', 'region': '香港', 'slogan': '', 'subtitle': '尖沙咀·微醺聚會互動', 'score': 660 * mult, 'isGroupTarget': false},
+          {'userId': 'u_hk_q7', 'name': 'Yoyo', 'region': '香港', 'slogan': '', 'subtitle': '銅鑼灣·下午茶互動', 'score': 590 * mult, 'isGroupTarget': false},
+          {'userId': 'u_hk_q8', 'name': 'Iris', 'region': '香港', 'slogan': '', 'subtitle': '旺角·歌友局互動', 'score': 520 * mult, 'isGroupTarget': false},
+          {'userId': 'u_hk_q9', 'name': 'Nana', 'region': '香港', 'slogan': '', 'subtitle': '中環·品酒夜互動', 'score': 460 * mult, 'isGroupTarget': false},
+          {'userId': 'u_hk_q10', 'name': 'Bella', 'region': '香港', 'slogan': '', 'subtitle': '沙田·好友互動', 'score': 410 * mult, 'isGroupTarget': false},
         ];
       }
       if (region == '深圳') {
         return [
-          {'userId': 'u_209', 'name': '小小', 'region': '深圳', 'slogan': '氣質出眾', 'subtitle': '深圳·活動簽到收禮已解封', 'score': 3690 * mult, 'isGroupTarget': false},
-          {'userId': 'u_211', 'name': 'Hebe', 'region': '深圳', 'slogan': '清新脫俗', 'subtitle': '深圳·群組簽到收禮已解封', 'score': 1890 * mult, 'isGroupTarget': false},
-          {'userId': 'u_218', 'name': '靜靜', 'region': '深圳', 'slogan': '溫婉大方', 'subtitle': '深圳·摯友互動收禮', 'score': 1190 * mult, 'isGroupTarget': false},
-          {'userId': 'u_220', 'name': '慈仙子', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·派對簽到收禮', 'score': 920 * mult, 'isGroupTarget': false},
-          {'userId': 'u_222', 'name': 'Coco', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·午茶組局收禮', 'score': 700 * mult, 'isGroupTarget': false},
-          {'userId': 'u_sz_q6', 'name': '安安', 'region': '深圳', 'slogan': '', 'subtitle': '福田·歡唱局收禮', 'score': 640 * mult, 'isGroupTarget': false},
-          {'userId': 'u_sz_q7', 'name': '晴晴', 'region': '深圳', 'slogan': '', 'subtitle': '南山·探店局收禮', 'score': 580 * mult, 'isGroupTarget': false},
-          {'userId': 'u_sz_q8', 'name': '糖糖', 'region': '深圳', 'slogan': '', 'subtitle': '羅湖·好友申請收禮', 'score': 510 * mult, 'isGroupTarget': false},
-          {'userId': 'u_sz_q9', 'name': '琪琪', 'region': '深圳', 'slogan': '', 'subtitle': '龍華·活動簽到收禮', 'score': 450 * mult, 'isGroupTarget': false},
-          {'userId': 'u_sz_q10', 'name': '艾米', 'region': '深圳', 'slogan': '', 'subtitle': '寶安·搭子互動收禮', 'score': 390 * mult, 'isGroupTarget': false},
+          {'userId': 'u_209', 'name': '小小', 'region': '深圳', 'slogan': '氣質出眾', 'subtitle': '深圳·活動簽到互動活躍', 'score': 3690 * mult, 'isGroupTarget': false},
+          {'userId': 'u_211', 'name': 'Hebe', 'region': '深圳', 'slogan': '清新脫俗', 'subtitle': '深圳·群組簽到互動活躍', 'score': 1890 * mult, 'isGroupTarget': false},
+          {'userId': 'u_218', 'name': '靜靜', 'region': '深圳', 'slogan': '溫婉大方', 'subtitle': '深圳·摯友互動活躍', 'score': 1190 * mult, 'isGroupTarget': false},
+          {'userId': 'u_220', 'name': '慈仙子', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·派對簽到互動', 'score': 920 * mult, 'isGroupTarget': false},
+          {'userId': 'u_222', 'name': 'Coco', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·午茶組局互動', 'score': 700 * mult, 'isGroupTarget': false},
+          {'userId': 'u_sz_q6', 'name': '安安', 'region': '深圳', 'slogan': '', 'subtitle': '福田·歡唱局互動', 'score': 640 * mult, 'isGroupTarget': false},
+          {'userId': 'u_sz_q7', 'name': '晴晴', 'region': '深圳', 'slogan': '', 'subtitle': '南山·探店局互動', 'score': 580 * mult, 'isGroupTarget': false},
+          {'userId': 'u_sz_q8', 'name': '糖糖', 'region': '深圳', 'slogan': '', 'subtitle': '羅湖·好友申請互動', 'score': 510 * mult, 'isGroupTarget': false},
+          {'userId': 'u_sz_q9', 'name': '琪琪', 'region': '深圳', 'slogan': '', 'subtitle': '龍華·活動簽到互動', 'score': 450 * mult, 'isGroupTarget': false},
+          {'userId': 'u_sz_q10', 'name': '艾米', 'region': '深圳', 'slogan': '', 'subtitle': '寶安·搭子互動', 'score': 390 * mult, 'isGroupTarget': false},
         ];
       }
       return [
-        {'userId': 'u_201', 'name': 'Miko 🌸', 'region': '香港', 'slogan': '風華絕代', 'subtitle': '香港·簽到解鎖與好友收禮', 'score': 4200 * mult, 'isGroupTarget': false},
-        {'userId': 'u_209', 'name': '小小', 'region': '深圳', 'slogan': '氣質出眾', 'subtitle': '深圳·活動簽到收禮已解封', 'score': 3690 * mult, 'isGroupTarget': false},
-        {'userId': 'u_210', 'name': 'Maggie', 'region': '香港', 'slogan': '優雅格調', 'subtitle': '香港·好友申請通過收禮', 'score': 2580 * mult, 'isGroupTarget': false},
-        {'userId': 'u_211', 'name': 'Hebe', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·群組簽到收禮已解封', 'score': 1890 * mult, 'isGroupTarget': false},
-        {'userId': 'u_212', 'name': 'Czy', 'region': '香港', 'slogan': '', 'subtitle': '香港·私聊與好友收禮', 'score': 1340 * mult, 'isGroupTarget': false},
-        {'userId': 'u_218', 'name': '靜靜', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·摯友互動收禮', 'score': 1190 * mult, 'isGroupTarget': false},
-        {'userId': 'u_219', 'name': '小彩雲', 'region': '香港', 'slogan': '', 'subtitle': '香港·常聚活動收禮', 'score': 1050 * mult, 'isGroupTarget': false},
-        {'userId': 'u_220', 'name': '慈仙子', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·派對簽到收禮', 'score': 920 * mult, 'isGroupTarget': false},
-        {'userId': 'u_221', 'name': 'Mia', 'region': '香港', 'slogan': '', 'subtitle': '香港·主頁好友收禮', 'score': 810 * mult, 'isGroupTarget': false},
-        {'userId': 'u_222', 'name': 'Coco', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·午茶組局收禮', 'score': 700 * mult, 'isGroupTarget': false},
+        {'userId': 'u_201', 'name': 'Miko 🌸', 'region': '香港', 'slogan': '風華絕代', 'subtitle': '香港·簽到與好友互動', 'score': 4200 * mult, 'isGroupTarget': false},
+        {'userId': 'u_209', 'name': '小小', 'region': '深圳', 'slogan': '氣質出眾', 'subtitle': '深圳·活動簽到互動活躍', 'score': 3690 * mult, 'isGroupTarget': false},
+        {'userId': 'u_210', 'name': 'Maggie', 'region': '香港', 'slogan': '優雅格調', 'subtitle': '香港·好友申請通過互動', 'score': 2580 * mult, 'isGroupTarget': false},
+        {'userId': 'u_211', 'name': 'Hebe', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·群組簽到互動活躍', 'score': 1890 * mult, 'isGroupTarget': false},
+        {'userId': 'u_212', 'name': 'Czy', 'region': '香港', 'slogan': '', 'subtitle': '香港·私聊與好友互動', 'score': 1340 * mult, 'isGroupTarget': false},
+        {'userId': 'u_218', 'name': '靜靜', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·摯友互動活躍', 'score': 1190 * mult, 'isGroupTarget': false},
+        {'userId': 'u_219', 'name': '小彩雲', 'region': '香港', 'slogan': '', 'subtitle': '香港·常聚活動互動', 'score': 1050 * mult, 'isGroupTarget': false},
+        {'userId': 'u_220', 'name': '慈仙子', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·派對簽到互動', 'score': 920 * mult, 'isGroupTarget': false},
+        {'userId': 'u_221', 'name': 'Mia', 'region': '香港', 'slogan': '', 'subtitle': '香港·主頁好友互動', 'score': 810 * mult, 'isGroupTarget': false},
+        {'userId': 'u_222', 'name': 'Coco', 'region': '深圳', 'slogan': '', 'subtitle': '深圳·午茶組局互動', 'score': 700 * mult, 'isGroupTarget': false},
       ];
     }
-
     if (board == '熱鬧榜') {
       if (region == '香港') {
         return [
@@ -215,7 +212,6 @@ class _RankingScreenState extends State<RankingScreen> {
         {'userId': 'g_510', 'name': '中環品酒交流會', 'region': '香港', 'slogan': '', 'subtitle': '香港·中環 蘭桂坊', 'score': 1060 * mult, 'isGroupTarget': true},
       ];
     }
-
     // 群主榜
     if (region == '香港') {
       return [
@@ -272,7 +268,6 @@ class _RankingScreenState extends State<RankingScreen> {
   void _onTapRankItem(Map item, {bool isTopThree = false}) {
     final String name = item['name'].toString();
     final bool isGroupTarget = item['isGroupTarget'] == true;
-
     // 群組項目直接進入群組詳情，不彈出個人主頁操作
     if (isGroupTarget) {
       Navigator.push(
@@ -286,7 +281,6 @@ class _RankingScreenState extends State<RankingScreen> {
       );
       return;
     }
-
     if (!isTopThree) {
       Navigator.push(
         context,
@@ -296,7 +290,6 @@ class _RankingScreenState extends State<RankingScreen> {
       );
       return;
     }
-
     showModalBottomSheet(
       context: context,
       backgroundColor: const Color(0xFF1E1E26),
@@ -328,8 +321,8 @@ class _RankingScreenState extends State<RankingScreen> {
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.card_giftcard_rounded, color: Color(0xFFFF4B2B)),
-                title: const Text('前往聊天室送禮衝榜', style: TextStyle(color: Colors.white, fontSize: 13.5)),
+                leading: const Icon(Icons.chat_bubble_rounded, color: Color(0xFF00E5FF)),
+                title: const Text('前往聊天室互動', style: TextStyle(color: Colors.white, fontSize: 13.5)),
                 onTap: () {
                   Navigator.pop(sheetContext);
                   Navigator.push(
@@ -441,7 +434,6 @@ class _RankingScreenState extends State<RankingScreen> {
     for (int i = 3; i < rankList.length; i++) {
       restList.add({'rank': i + 1, 'data': rankList[i]});
     }
-
     final myInfo = _getMyRankInfo(rankList);
     final int myRank = (myInfo['rank'] as int?) ?? 1;
     final int myScore = (myInfo['score'] as int?) ?? 0;

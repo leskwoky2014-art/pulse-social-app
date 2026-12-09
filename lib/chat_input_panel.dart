@@ -1,24 +1,21 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_shared_state.dart';
 
-// -----------------------------------------------------------------------------
-// 聊天輸入面板組件 (chat_input_panel.dart)
-// 包含底部文字/表情/貼圖/擴充功能欄，以及 5x5 (1-50) 科技感舒爾特方格小遊戲
-// -----------------------------------------------------------------------------
-class ChatInputPanel extends StatelessWidget {
+class ChatInputPanel extends StatefulWidget {
   static const Color _neonCyan = Color(0xFF00E5FF);
   static const Color _brightCyan = Color(0xFF80F6FF);
   static const Color _neonYellow = Color(0xFFFFF01F);
   static const FontWeight _thinWeight = FontWeight.w300;
   static const List<Color> _sixNeonColors = [
-    Color(0xFFFF2A85), // 螢光桃紅
-    Color(0xFFFF8A00), // 螢光橙
-    Color(0xFFFFF01F), // 螢光黃
-    Color(0xFF00FF85), // 螢光綠
-    Color(0xFF00E5FF), // 螢光青
-    Color(0xFFB84DFF), // 螢光紫
+    Color(0xFFFF2A85),
+    Color(0xFFFF8A00),
+    Color(0xFFFFF01F),
+    Color(0xFF00FF85),
+    Color(0xFF00E5FF),
+    Color(0xFFB84DFF),
   ];
 
   final TextEditingController textController;
@@ -27,7 +24,6 @@ class ChatInputPanel extends StatelessWidget {
   final bool isEmojiPanelOpen;
   final List customStickers;
   final List emojiList;
-  final VoidCallback onQuickGiftTap;
   final ValueChanged<String> onSendText;
   final ValueChanged<String>? onTextChanged;
   final VoidCallback onInputTap;
@@ -46,7 +42,6 @@ class ChatInputPanel extends StatelessWidget {
     required this.isEmojiPanelOpen,
     required this.customStickers,
     required this.emojiList,
-    required this.onQuickGiftTap,
     required this.onSendText,
     this.onTextChanged,
     required this.onInputTap,
@@ -58,6 +53,499 @@ class ChatInputPanel extends StatelessWidget {
     required this.onEmojiTap,
   });
 
+  @override
+  State<ChatInputPanel> createState() => _ChatInputPanelState();
+}
+
+class _ChatInputPanelState extends State<ChatInputPanel> {
+  static const int _packCost = 38;
+  static const int _stickerPackCost = 38;
+  static final Set<String> _globalUnlockedPackIds = <String>{'neon_main'};
+  static String? _loadedForUserId;
+
+  final AppSharedState _shared = AppSharedState.instance;
+  final SupabaseClient _supabase = Supabase.instance.client;
+
+  int _selectedMiniPackIndex = 0;
+  bool _isUnlockingPack = false;
+  bool _isUnlockingStickerPack = false;
+
+  static const _dollEmojiSpecs = [
+    {'num': '01', 'file': 'doll_01_hello', 'label': '你好呀'},
+    {'num': '02', 'file': 'doll_02_morning', 'label': '早晨'},
+    {'num': '03', 'file': 'doll_03_got_it', 'label': '收到'},
+    {'num': '04', 'file': 'doll_04_ok', 'label': 'OK呀'},
+    {'num': '05', 'file': 'doll_05_wait', 'label': '等陣先'},
+    {'num': '06', 'file': 'doll_06_coming', 'label': '就到喇'},
+    {'num': '07', 'file': 'doll_07_thanks', 'label': '多謝晒'},
+    {'num': '08', 'file': 'doll_08_sorry', 'label': '對唔住'},
+    {'num': '09', 'file': 'doll_09_lol', 'label': '笑死我'},
+    {'num': '10', 'file': 'doll_10_sigh', 'label': '唉...'},
+    {'num': '11', 'file': 'doll_11_tired', 'label': '攰到爆'},
+    {'num': '12', 'file': 'doll_12_goodnight', 'label': '早唞'},
+    {'num': '13', 'file': 'doll_13_awesome', 'label': '好犀利'},
+    {'num': '14', 'file': 'doll_14_grats', 'label': '恭喜晒'},
+    {'num': '15', 'file': 'doll_15_fighting', 'label': '加油呀'},
+    {'num': '16', 'file': 'doll_16_clap', 'label': '俾個掌聲'},
+    {'num': '17', 'file': 'doll_17_really', 'label': '真㗎？'},
+    {'num': '18', 'file': 'doll_18_what', 'label': '咩意思？'},
+    {'num': '19', 'file': 'doll_19_watching', 'label': '我睇緊'},
+    {'num': '20', 'file': 'doll_20_crazy', 'label': '黐線㗎咩'},
+    {'num': '21', 'file': 'doll_21_rofl', 'label': '笑到碌地'},
+    {'num': '22', 'file': 'doll_22_whatever', 'label': '冇所謂'},
+    {'num': '23', 'file': 'doll_23_photo', 'label': '影張相'},
+    {'num': '24', 'file': 'doll_24_eat', 'label': '開餐喇'},
+    {'num': '25', 'file': 'doll_25_here', 'label': '係唔係到？'},
+    {'num': '26', 'file': 'doll_26_nice_meet', 'label': '好高興識你'},
+    {'num': '27', 'file': 'doll_27_want_know', 'label': '想識你呀'},
+    {'num': '28', 'file': 'doll_28_hangout', 'label': '約唔約？'},
+    {'num': '29', 'file': 'doll_29_cute', 'label': '你好得意'},
+    {'num': '30', 'file': 'doll_30_crush', 'label': '有d心動♥'},
+    {'num': '31', 'file': 'doll_31_shy', 'label': '怕醜呀'},
+    {'num': '32', 'file': 'doll_32_miss_you', 'label': '掛住你'},
+    {'num': '33', 'file': 'doll_33_angry', 'label': '嬲陣吖'},
+    {'num': '34', 'file': 'doll_34_hug', 'label': '抱一抱'},
+    {'num': '35', 'file': 'doll_35_kiss', 'label': '錫啖先'},
+    {'num': '36', 'file': 'doll_36_see_tomorrow', 'label': '聽日見'},
+  ];
+
+  static final _neonMainItems = List.generate(
+    32,
+    (index) {
+      final String numStr = (index + 1).toString().padLeft(2, '0');
+      return {
+        'id': 'neon_$numStr',
+        'packId': 'neon_main',
+        'name': '霓虹表情-$numStr',
+        'image': 'assets/images/emjio/GG/ne-$numStr.png',
+      };
+    },
+  );
+
+  static final _pureDollItems = _dollEmojiSpecs.map((spec) {
+    final String fileBase = spec['file']!;
+    final String label = spec['label']!;
+    return {
+      'id': 'pure_$fileBase',
+      'packId': 'doll_pure',
+      'name': label,
+      'image': 'assets/images/emjio/01-doll/$fileBase.png',
+    };
+  }).toList();
+
+  static final _textDollItems = _dollEmojiSpecs.map((spec) {
+    final String numStr = spec['num']!;
+    final String fileBase = spec['file']!;
+    final String label = spec['label']!;
+    return {
+      'id': 'text_$fileBase',
+      'packId': 'doll_text',
+      'name': label,
+      'image': 'assets/images/emjio/02-doll_text/$numStr-gg.png',
+    };
+  }).toList();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadUnlockedPacksFromSupabase();
+  }
+
+  Future<void> _loadUnlockedPacksFromSupabase() async {
+    final String uid = _shared.resolveActiveUserIdentity().trim();
+    if (uid.isEmpty) return;
+    if (_loadedForUserId != uid) {
+      _loadedForUserId = uid;
+      _globalUnlockedPackIds
+        ..clear()
+        ..add('neon_main');
+    }
+    try {
+      final row = await _supabase
+          .from('profiles')
+          .select('unlocked_emoji_packs, has_unlocked_stickers')
+          .eq('id', uid)
+          .maybeSingle();
+      if (!mounted || row == null) return;
+      final dynamic rawList = row['unlocked_emoji_packs'];
+      final bool stickerUnlocked = row['has_unlocked_stickers'] == true;
+      setState(() {
+        if (rawList is List) {
+          for (final item in rawList) {
+            final String p = item.toString().trim();
+            if (p.isNotEmpty) _globalUnlockedPackIds.add(p);
+          }
+        }
+        if (stickerUnlocked) {
+          _shared.hasUnlockedStickerPack = true;
+        }
+      });
+    } catch (_) {}
+  }
+
+  bool _isPackUnlocked(String packId) {
+    if (packId == 'neon_main') return true;
+    return _globalUnlockedPackIds.contains(packId);
+  }
+
+  Future<void> _recordPurchaseToSupabase({
+    required String itemType,
+    required String itemId,
+    required String itemName,
+    required int pointsCost,
+  }) async {
+    final String uid = _shared.resolveActiveUserIdentity().trim();
+    if (uid.isEmpty) return;
+    try {
+      await _supabase.from('purchase_records').insert({
+        'id': 'pr_${DateTime.now().microsecondsSinceEpoch}',
+        'user_id': uid,
+        'item_type': itemType,
+        'item_id': itemId,
+        'item_name': itemName,
+        'points_cost': pointsCost,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    } catch (e) {
+      debugPrint('❌ [ChatInputPanel] 寫入 purchase_records 失敗: $e');
+    }
+  }
+
+  Future<bool> _confirmAndUnlockStickerPack() async {
+    if (_shared.hasUnlockedStickerPack) return true;
+    if (_isUnlockingStickerPack) return false;
+    final String uid = _shared.resolveActiveUserIdentity().trim();
+    if (uid.isEmpty) {
+      _shared.showTechBanner('請先登入後解鎖短片包',
+          accentColor: ChatInputPanel._neonYellow);
+      return false;
+    }
+    if (_shared.pointsBalance < _stickerPackCost) {
+      _shared.showTechBanner(
+        '點數不足 $_stickerPackCost 點，請先前往錢包充值',
+        accentColor: const Color(0xFFFF4B72),
+      );
+      return false;
+    }
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF101622),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+              color: ChatInputPanel._neonYellow.withValues(alpha: 0.55)),
+        ),
+        title: const Text(
+          '解鎖「互動短片表情包」',
+          style: TextStyle(
+            color: ChatInputPanel._neonYellow,
+            fontSize: 16,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: Text(
+          '確定要消耗 $_stickerPackCost 點數解鎖整組互動短片包嗎？\n目前點數餘額：${_shared.pointsBalance} 點',
+          style: const TextStyle(
+            color: Colors.white70,
+            fontSize: 13,
+            height: 1.5,
+            fontWeight: ChatInputPanel._thinWeight,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消',
+                style: TextStyle(
+                    color: Colors.white54,
+                    fontWeight: ChatInputPanel._thinWeight)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: ChatInputPanel._neonYellow),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(
+              '消耗 38 點解鎖',
+              style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return false;
+    if (_shared.pointsBalance < _stickerPackCost) {
+      _shared.showTechBanner('點數不足 $_stickerPackCost 點',
+          accentColor: const Color(0xFFFF4B72));
+      return false;
+    }
+    _isUnlockingStickerPack = true;
+    final int nextPoints = _shared.pointsBalance - _stickerPackCost;
+    setState(() {
+      _shared.pointsBalance = nextPoints;
+      _shared.hasUnlockedStickerPack = true;
+    });
+    _shared.notifyStateChanged();
+    try {
+      await _supabase.from('profiles').update({
+        'points': nextPoints,
+        'has_unlocked_stickers': true,
+      }).eq('id', uid);
+      await _recordPurchaseToSupabase(
+        itemType: 'sticker_pack',
+        itemId: 'video_sticker_pack',
+        itemName: '互動短片表情包',
+        pointsCost: _stickerPackCost,
+      );
+    } catch (e) {
+      debugPrint('❌ [ChatInputPanel] 解鎖短片包同步失敗: $e');
+    } finally {
+      _isUnlockingStickerPack = false;
+    }
+    if (mounted) {
+      _shared.showTechBanner('已解鎖「互動短片表情包」',
+          accentColor: ChatInputPanel._neonYellow);
+    }
+    return true;
+  }
+
+  String? _resolveMiniEmojiAssetByToken(String tokenId) {
+    final String id = tokenId.trim();
+    if (id.startsWith('neon_')) {
+      final String numPart = id.replaceFirst('neon_', '');
+      return 'assets/images/emjio/GG/ne-$numPart.png';
+    }
+    if (id.startsWith('pure_')) {
+      final String fileBase = id.replaceFirst('pure_', '');
+      return 'assets/images/emjio/01-doll/$fileBase.png';
+    }
+    if (id.startsWith('text_')) {
+      final String fileBase = id.replaceFirst('text_', '');
+      for (final spec in _dollEmojiSpecs) {
+        if (spec['file'] == fileBase) {
+          return 'assets/images/emjio/02-doll_text/${spec['num']}-gg.png';
+        }
+      }
+    }
+    return null;
+  }
+
+  void _removeTokenFromInput(String fullToken) {
+    final String current = widget.textController.text;
+    final int idx = current.indexOf(fullToken);
+    if (idx < 0) return;
+    final String nextText = current.replaceFirst(fullToken, '');
+    widget.textController.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(
+        offset: idx.clamp(0, nextText.length),
+      ),
+    );
+    widget.onTextChanged?.call(nextText);
+  }
+
+  Widget _buildInputEmojiPreviewBar() {
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: widget.textController,
+      builder: (context, value, _) {
+        final RegExp reg = RegExp(r'\[emj:([^\]]+)\]');
+        final matches = reg.allMatches(value.text).toList();
+        if (matches.isEmpty) return const SizedBox.shrink();
+
+        return Container(
+          width: double.infinity,
+          margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: const Color(0xFF121824),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: ChatInputPanel._neonCyan.withValues(alpha: 0.35),
+            ),
+          ),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                const Text(
+                  '已插入：',
+                  style: TextStyle(
+                    color: Colors.white54,
+                    fontSize: 11.5,
+                    fontWeight: ChatInputPanel._thinWeight,
+                  ),
+                ),
+                for (final m in matches) ...[
+                  Builder(
+                    builder: (context) {
+                      final String fullToken = m.group(0) ?? '';
+                      final String tokenId = (m.group(1) ?? '').trim();
+                      final String? assetPath =
+                          _resolveMiniEmojiAssetByToken(tokenId);
+                      final bool isTextDoll = tokenId.startsWith('text_');
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: GestureDetector(
+                          onTap: () => _removeTokenFromInput(fullToken),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (assetPath != null)
+                                Image.asset(
+                                  assetPath,
+                                  width: isTextDoll ? 52 : 32,
+                                  height: 32,
+                                  fit: BoxFit.contain,
+                                  errorBuilder: (_, __, ___) => const Icon(
+                                    Icons.emoji_emotions_outlined,
+                                    color: Colors.white54,
+                                    size: 22,
+                                  ),
+                                ),
+                              const SizedBox(width: 2),
+                              const Icon(
+                                Icons.close_rounded,
+                                color: Colors.white54,
+                                size: 14,
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<bool> _confirmAndUnlockPack({
+    required String packId,
+    required String packTitle,
+  }) async {
+    if (_isPackUnlocked(packId)) return true;
+    if (_isUnlockingPack) return false;
+    final String uid = _shared.resolveActiveUserIdentity().trim();
+    if (uid.isEmpty) {
+      _shared.showTechBanner('請先登入後解鎖表情包',
+          accentColor: ChatInputPanel._neonYellow);
+      return false;
+    }
+    if (_shared.pointsBalance < _packCost) {
+      _shared.showTechBanner(
+        '點數不足 $_packCost 點，請先前往錢包充值',
+        accentColor: const Color(0xFFFF4B72),
+      );
+      return false;
+    }
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF101622),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+              color: ChatInputPanel._neonYellow.withValues(alpha: 0.55)),
+        ),
+        title: Text(
+          '解鎖「$packTitle」',
+          style: const TextStyle(
+            color: ChatInputPanel._neonYellow,
+            fontSize: 16,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: Text(
+          '確定要消耗 $_packCost 點數解鎖這套小表情包嗎？\n目前點數餘額：${_shared.pointsBalance} 點',
+          style: const TextStyle(
+            color: Colors.white70,
+            fontSize: 13,
+            height: 1.5,
+            fontWeight: ChatInputPanel._thinWeight,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消',
+                style: TextStyle(
+                    color: Colors.white54,
+                    fontWeight: ChatInputPanel._thinWeight)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: ChatInputPanel._neonYellow),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(
+              '消耗 38 點解鎖',
+              style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return false;
+    if (_shared.pointsBalance < _packCost) {
+      _shared.showTechBanner('點數不足 $_packCost 點',
+          accentColor: const Color(0xFFFF4B72));
+      return false;
+    }
+    _isUnlockingPack = true;
+    final int nextPoints = _shared.pointsBalance - _packCost;
+    final Set<String> nextUnlocked = {..._globalUnlockedPackIds, packId};
+    setState(() {
+      _shared.pointsBalance = nextPoints;
+      _globalUnlockedPackIds.add(packId);
+    });
+    _shared.notifyStateChanged();
+    try {
+      await _supabase.from('profiles').update({
+        'points': nextPoints,
+        'unlocked_emoji_packs': nextUnlocked.toList(),
+      }).eq('id', uid);
+      await _recordPurchaseToSupabase(
+        itemType: 'emoji_pack',
+        itemId: packId,
+        itemName: packTitle,
+        pointsCost: _packCost,
+      );
+    } catch (_) {
+      try {
+        await _supabase
+            .from('profiles')
+            .update({'points': nextPoints}).eq('id', uid);
+      } catch (_) {}
+    } finally {
+      _isUnlockingPack = false;
+    }
+    if (mounted) {
+      _shared.showTechBanner('已解鎖「$packTitle」，所有聊天室可用',
+          accentColor: ChatInputPanel._neonYellow);
+    }
+    return true;
+  }
+
+  Future<void> _handleMiniEmojiTap(Map item) async {
+    final String packId = (item['packId'] ?? 'neon_main').toString().trim();
+    if (!_isPackUnlocked(packId)) {
+      final String packTitle =
+          packId == 'doll_pure' ? '01-純公仔' : '02-公仔連字';
+      final bool unlocked = await _confirmAndUnlockPack(
+        packId: packId,
+        packTitle: packTitle,
+      );
+      if (!unlocked) return;
+    }
+    final String tokenId =
+        (item['id'] ?? item['name'] ?? '').toString().trim();
+    if (tokenId.isEmpty) return;
+    widget.onEmojiTap('[emj:$tokenId]');
+  }
+
   void _openSchulteGridGame(BuildContext context) {
     showDialog(
       context: context,
@@ -65,95 +553,10 @@ class ChatInputPanel extends StatelessWidget {
       builder: (dialogContext) => _TechSchulteGridDialog(
         onSendResult: (formattedMessage) {
           Navigator.pop(dialogContext);
-          onSendText(formattedMessage);
+          widget.onSendText(formattedMessage);
         },
       ),
     );
-  }
-
-  Future<void> _handleStickerTapWithPurchase(
-    BuildContext context,
-    Map<String, dynamic> sticker,
-  ) async {
-    final AppSharedState shared = AppSharedState.instance;
-    if (shared.hasUnlockedStickerPack) {
-      onStickerTap(sticker);
-      return;
-    }
-
-    final asset =
-        shared.findAssetByTitle('廣告卡') ?? shared.findAssetByTitle('ad_card');
-    final int selfCount = (asset?['self'] as int?) ?? 0;
-    final int giftedCount = (asset?['gifted'] as int?) ?? 0;
-    final int totalAdCards = selfCount + giftedCount;
-    final String stickerName = (sticker['name'] ?? '大表情包').toString().trim();
-
-    final bool? confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: const Color(0xFF101622),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: _neonYellow.withValues(alpha: 0.75)),
-        ),
-        title: const Text(
-          '解鎖 12 款大表情包',
-          style: TextStyle(
-            color: _neonYellow,
-            fontSize: 16,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        content: Text(
-          '發送「$stickerName」需解鎖大表情包功能，是否支付 1 張廣告卡購買？\n（目前可用廣告卡：$totalAdCards 張）',
-          style: const TextStyle(
-            color: Colors.white70,
-            fontSize: 13,
-            height: 1.5,
-            fontWeight: _thinWeight,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text(
-              '取消',
-              style: TextStyle(color: Colors.white54, fontWeight: _thinWeight),
-            ),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF13384C),
-              side: const BorderSide(color: _neonCyan),
-            ),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text(
-              '付 1 張廣告卡購買',
-              style: TextStyle(color: _brightCyan, fontWeight: FontWeight.bold),
-            ),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true || !context.mounted) return;
-
-    final bool unlocked = await shared.unlockStickerPackWithAdCard();
-    if (!context.mounted) return;
-
-    if (!unlocked) {
-      shared.showTechBanner(
-        '廣告卡不足 1 張',
-        accentColor: const Color(0xFFFF4B72),
-      );
-      return;
-    }
-
-    shared.showTechBanner(
-      '已解鎖大表情包',
-      accentColor: _neonCyan,
-    );
-    onStickerTap(sticker);
   }
 
   Widget _buildStickerGridItem(
@@ -161,17 +564,21 @@ class ChatInputPanel extends StatelessWidget {
     int index,
     bool isUnlocked,
   ) {
-    final rawSticker = customStickers[index];
+    final rawSticker = widget.customStickers[index];
     final Map<String, dynamic> sticker = rawSticker is Map
         ? Map<String, dynamic>.from(rawSticker)
         : <String, dynamic>{'name': rawSticker.toString()};
     final String imgPath = (sticker['image'] ?? '').toString().trim();
     final String name = (sticker['name'] ?? '').toString().trim();
-    final String emojiFallback =
-        (sticker['emoji'] ?? '✨').toString().trim();
-
+    final String emojiFallback = (sticker['emoji'] ?? '✨').toString().trim();
     return GestureDetector(
-      onTap: () => _handleStickerTapWithPurchase(context, sticker),
+      onTap: () async {
+        if (!isUnlocked) {
+          final bool unlockedNow = await _confirmAndUnlockStickerPack();
+          if (!unlockedNow || !mounted) return;
+        }
+        widget.onStickerTap(sticker);
+      },
       child: Container(
         padding: const EdgeInsets.all(6),
         decoration: BoxDecoration(
@@ -180,14 +587,14 @@ class ChatInputPanel extends StatelessWidget {
           border: isUnlocked
               ? null
               : Border.all(
-                  color: _neonYellow.withValues(alpha: 0.65),
-                  width: 1.3,
+                  color: ChatInputPanel._neonCyan.withValues(alpha: 0.35),
+                  width: 1.0,
                 ),
         ),
         child: CustomPaint(
           foregroundPainter: isUnlocked
-              ? _SixColorNeonBorderPainter(
-                  colors: _sixNeonColors,
+              ? const _SixColorNeonBorderPainter(
+                  colors: ChatInputPanel._sixNeonColors,
                   radius: 10,
                   strokeWidth: 1.5,
                 )
@@ -217,9 +624,11 @@ class ChatInputPanel extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: isUnlocked ? _brightCyan : Colors.white70,
+                  color: isUnlocked
+                      ? ChatInputPanel._brightCyan
+                      : Colors.white70,
                   fontSize: 11,
-                  fontWeight: _thinWeight,
+                  fontWeight: ChatInputPanel._thinWeight,
                 ),
               ),
             ],
@@ -229,10 +638,168 @@ class ChatInputPanel extends StatelessWidget {
     );
   }
 
+  Widget _buildMiniEmojiPacksPanel() {
+    final String activePackId = _selectedMiniPackIndex == 0
+        ? 'neon_main'
+        : (_selectedMiniPackIndex == 1 ? 'doll_pure' : 'doll_text');
+    final bool unlocked = _isPackUnlocked(activePackId);
+    final items = _selectedMiniPackIndex == 0
+        ? _neonMainItems
+        : (_selectedMiniPackIndex == 1 ? _pureDollItems : _textDollItems);
+    final int crossAxisCount = _selectedMiniPackIndex == 0
+        ? 8
+        : (_selectedMiniPackIndex == 1 ? 5 : 3);
+    final double aspectRatio = _selectedMiniPackIndex == 2 ? 1.55 : 1.0;
+
+    return Container(
+      height: 244,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      color: const Color(0xFF16161D),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              _buildPackTabChip(
+                index: 0,
+                label: '霓虹主表情 · 免費',
+                isPaidLocked: false,
+              ),
+              const SizedBox(width: 6),
+              _buildPackTabChip(
+                index: 1,
+                label: _isPackUnlocked('doll_pure')
+                    ? '純公仔 · 已解鎖'
+                    : '純公仔 · 38點',
+                isPaidLocked: !_isPackUnlocked('doll_pure'),
+              ),
+              const SizedBox(width: 6),
+              _buildPackTabChip(
+                index: 2,
+                label: _isPackUnlocked('doll_text')
+                    ? '公仔連字 · 已解鎖'
+                    : '公仔連字 · 38點',
+                isPaidLocked: !_isPackUnlocked('doll_text'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: Stack(
+              children: [
+                GridView.builder(
+                  itemCount: items.length,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: crossAxisCount,
+                    mainAxisSpacing: 6,
+                    crossAxisSpacing: 6,
+                    childAspectRatio: aspectRatio,
+                  ),
+                  itemBuilder: (context, index) {
+                    final item = items[index];
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: () => _handleMiniEmojiTap(item),
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: Image.asset(
+                          (item['image'] ?? '').toString(),
+                          fit: BoxFit.contain,
+                          gaplessPlayback: true,
+                          errorBuilder: (_, __, ___) => const Icon(
+                            Icons.emoji_emotions_outlined,
+                            color: Colors.white38,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                if (!unlocked)
+                  Positioned.fill(
+                    child: Container(
+                      color: Colors.black.withValues(alpha: 0.45),
+                      alignment: Alignment.center,
+                      child: GestureDetector(
+                        onTap: () => _confirmAndUnlockPack(
+                          packId: activePackId,
+                          packTitle: _selectedMiniPackIndex == 1
+                              ? '01-純公仔'
+                              : '02-公仔連字',
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF101622),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: ChatInputPanel._neonYellow,
+                              width: 1.2,
+                            ),
+                          ),
+                          child: const Text(
+                            '🔒 消耗 38 點數解鎖此套表情包',
+                            style: TextStyle(
+                              color: ChatInputPanel._neonYellow,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPackTabChip({
+    required int index,
+    required String label,
+    required bool isPaidLocked,
+  }) {
+    final bool selected = _selectedMiniPackIndex == index;
+    final Color activeColor =
+        isPaidLocked ? ChatInputPanel._neonYellow : ChatInputPanel._neonCyan;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _selectedMiniPackIndex = index),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+          decoration: BoxDecoration(
+            color: selected
+                ? activeColor.withValues(alpha: 0.20)
+                : Colors.black26,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: selected ? activeColor : Colors.white12,
+              width: selected ? 1.2 : 0.8,
+            ),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: selected ? activeColor : Colors.white60,
+              fontSize: 10.5,
+              fontWeight: ChatInputPanel._thinWeight,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final bool isStickerUnlocked = AppSharedState.instance.hasUnlockedStickerPack;
-
+    final bool isStickerUnlocked = _shared.hasUnlockedStickerPack;
     return Container(
       decoration: const BoxDecoration(
         color: Color(0xFF1E1E26),
@@ -241,19 +808,11 @@ class ChatInputPanel extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          _buildInputEmojiPreviewBar(),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             child: Row(
               children: [
-                IconButton(
-                  icon: const Icon(
-                    Icons.card_giftcard,
-                    color: _brightCyan,
-                    size: 24,
-                  ),
-                  onPressed: onQuickGiftTap,
-                  tooltip: '快速送禮卡',
-                ),
                 Expanded(
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -262,25 +821,25 @@ class ChatInputPanel extends StatelessWidget {
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: TextField(
-                      controller: textController,
+                      controller: widget.textController,
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 14,
-                        fontWeight: _thinWeight,
+                        fontWeight: ChatInputPanel._thinWeight,
                       ),
                       decoration: const InputDecoration(
                         hintText: '請輸入消息',
                         hintStyle: TextStyle(
                           color: Colors.white38,
-                          fontWeight: _thinWeight,
+                          fontWeight: ChatInputPanel._thinWeight,
                         ),
                         border: InputBorder.none,
                       ),
-                      onChanged: (val) => onTextChanged?.call(val),
-                      onTap: onInputTap,
+                      onChanged: (val) => widget.onTextChanged?.call(val),
+                      onTap: widget.onInputTap,
                       onSubmitted: (val) {
                         if (val.trim().isNotEmpty) {
-                          onSendText(val.trim());
+                          widget.onSendText(val.trim());
                         }
                       },
                     ),
@@ -289,13 +848,13 @@ class ChatInputPanel extends StatelessWidget {
                 IconButton(
                   icon: const Icon(
                     Icons.send_rounded,
-                    color: _neonCyan,
+                    color: ChatInputPanel._neonCyan,
                     size: 24,
                   ),
                   onPressed: () {
-                    final txt = textController.text.trim();
+                    final txt = widget.textController.text.trim();
                     if (txt.isNotEmpty) {
-                      onSendText(txt);
+                      widget.onSendText(txt);
                     }
                   },
                   tooltip: '發送訊息',
@@ -303,35 +862,40 @@ class ChatInputPanel extends StatelessWidget {
                 IconButton(
                   icon: Icon(
                     Icons.sticky_note_2_rounded,
-                    color: isStickerPanelOpen ? _brightCyan : _neonCyan,
+                    color: widget.isStickerPanelOpen
+                        ? ChatInputPanel._brightCyan
+                        : ChatInputPanel._neonCyan,
                     size: 24,
                   ),
-                  onPressed: onToggleStickerPanel,
+                  onPressed: widget.onToggleStickerPanel,
                   tooltip: '貼圖面板',
                 ),
                 IconButton(
                   icon: Icon(
                     Icons.sentiment_satisfied_alt_rounded,
-                    color: isEmojiPanelOpen ? _brightCyan : _neonCyan,
+                    color: widget.isEmojiPanelOpen
+                        ? ChatInputPanel._brightCyan
+                        : ChatInputPanel._neonCyan,
                     size: 24,
                   ),
-                  onPressed: onToggleEmojiPanel,
-                  tooltip: 'Emoji 表情',
+                  onPressed: widget.onToggleEmojiPanel,
+                  tooltip: '小表情包',
                 ),
                 IconButton(
                   icon: Icon(
-                    isPanelOpen ? Icons.keyboard_alt_rounded : Icons.add_circle,
-                    color: _neonCyan,
+                    widget.isPanelOpen
+                        ? Icons.keyboard_alt_rounded
+                        : Icons.add_circle,
+                    color: ChatInputPanel._neonCyan,
                     size: 26,
                   ),
-                  onPressed: onToggleFeaturePanel,
+                  onPressed: widget.onToggleFeaturePanel,
                   tooltip: '更多功能',
                 ),
               ],
             ),
           ),
-          // ---------------- 擴充功能面板（4 欄精準垂直對齊版） ----------------
-          if (isPanelOpen)
+          if (widget.isPanelOpen)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               color: const Color(0xFF16161D),
@@ -344,9 +908,9 @@ class ChatInputPanel extends StatelessWidget {
                           context,
                           Icons.photo,
                           '照片',
-                          iconColor: _brightCyan,
+                          iconColor: ChatInputPanel._brightCyan,
                           bgColor: const Color(0xFF102433),
-                          onTap: () => onFeatureItemTap('照片'),
+                          onTap: () => widget.onFeatureItemTap('照片'),
                         ),
                       ),
                       Expanded(
@@ -356,20 +920,20 @@ class ChatInputPanel extends StatelessWidget {
                             context,
                             Icons.location_on,
                             '定位',
-                            iconColor: _neonCyan,
+                            iconColor: ChatInputPanel._neonCyan,
                             bgColor: const Color(0xFF102433),
-                            onTap: () => onFeatureItemTap('定位'),
+                            onTap: () => widget.onFeatureItemTap('定位'),
                           ),
                         ),
                       ),
                       Expanded(
                         child: _buildPanelItem(
                           context,
-                          Icons.card_giftcard,
+                          Icons.person_add_alt_1_rounded,
                           '邀請',
-                          iconColor: _brightCyan,
+                          iconColor: ChatInputPanel._brightCyan,
                           bgColor: const Color(0xFF102433),
-                          onTap: () => onFeatureItemTap('邀請'),
+                          onTap: () => widget.onFeatureItemTap('邀請'),
                         ),
                       ),
                       Expanded(
@@ -377,9 +941,9 @@ class ChatInputPanel extends StatelessWidget {
                           context,
                           Icons.badge_rounded,
                           '名片',
-                          iconColor: _neonCyan,
+                          iconColor: ChatInputPanel._neonCyan,
                           bgColor: const Color(0xFF102433),
-                          onTap: () => onFeatureItemTap('名片'),
+                          onTap: () => widget.onFeatureItemTap('名片'),
                         ),
                       ),
                     ],
@@ -390,23 +954,14 @@ class ChatInputPanel extends StatelessWidget {
                       Expanded(
                         child: _buildPanelItem(
                           context,
-                          Icons.loyalty_rounded,
-                          '禮物',
-                          iconColor: _brightCyan,
-                          bgColor: const Color(0xFF102433),
-                          onTap: () => onFeatureItemTap('禮物'),
-                        ),
-                      ),
-                      Expanded(
-                        child: _buildPanelItem(
-                          context,
                           Icons.grid_view_rounded,
                           '舒爾特方格',
-                          iconColor: _neonYellow,
+                          iconColor: ChatInputPanel._neonYellow,
                           bgColor: const Color(0xFF1A2212),
                           onTap: () => _openSchulteGridGame(context),
                         ),
                       ),
+                      const Expanded(child: SizedBox()),
                       const Expanded(child: SizedBox()),
                       const Expanded(child: SizedBox()),
                     ],
@@ -414,14 +969,13 @@ class ChatInputPanel extends StatelessWidget {
                 ],
               ),
             ),
-          // ---------------- 互動表情包面板（12 格） ----------------
-          if (isStickerPanelOpen)
+          if (widget.isStickerPanelOpen)
             Container(
               height: 220,
               padding: const EdgeInsets.all(12),
               color: const Color(0xFF16161D),
               child: GridView.builder(
-                itemCount: customStickers.length,
+                itemCount: widget.customStickers.length,
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 4,
                   crossAxisSpacing: 10,
@@ -432,34 +986,7 @@ class ChatInputPanel extends StatelessWidget {
                     _buildStickerGridItem(context, index, isStickerUnlocked),
               ),
             ),
-          // ---------------- Emoji 表情面板 ----------------
-          if (isEmojiPanelOpen)
-            Container(
-              height: 200,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              color: const Color(0xFF16161D),
-              child: GridView.builder(
-                itemCount: emojiList.length,
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 7,
-                  mainAxisSpacing: 6,
-                  crossAxisSpacing: 6,
-                ),
-                itemBuilder: (context, index) {
-                  final emoji = emojiList[index].toString();
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () => onEmojiTap(emoji),
-                    child: Center(
-                      child: Text(
-                        emoji,
-                        style: const TextStyle(fontSize: 24),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
+          if (widget.isEmojiPanelOpen) _buildMiniEmojiPacksPanel(),
         ],
       ),
     );
@@ -469,7 +996,7 @@ class ChatInputPanel extends StatelessWidget {
     BuildContext context,
     IconData icon,
     String label, {
-    Color iconColor = _neonCyan,
+    Color iconColor = ChatInputPanel._neonCyan,
     Color bgColor = const Color(0xFF102433),
     required VoidCallback onTap,
   }) {
@@ -506,7 +1033,7 @@ class ChatInputPanel extends StatelessWidget {
             style: const TextStyle(
               color: Colors.white70,
               fontSize: 12,
-              fontWeight: _thinWeight,
+              fontWeight: ChatInputPanel._thinWeight,
             ),
           ),
         ],
@@ -551,13 +1078,11 @@ class _SixColorNeonBorderPainter extends CustomPainter {
   }
 }
 
-// -----------------------------------------------------------------------------
-// 科技感 5x5 (1-50) 舒爾特方格彈窗遊戲
-// 規則：點 1 開始計時，依序點完 1..25 後自動刷新 26..50，點到 50 停止並顯示流光通知
-// -----------------------------------------------------------------------------
 class _TechSchulteGridDialog extends StatefulWidget {
   final ValueChanged<String> onSendResult;
+
   const _TechSchulteGridDialog({required this.onSendResult});
+
   @override
   State<_TechSchulteGridDialog> createState() => _TechSchulteGridDialogState();
 }
@@ -569,6 +1094,7 @@ class _TechSchulteGridDialogState extends State<_TechSchulteGridDialog>
   static const Color _neonYellow = Color(0xFFFFF01F);
   static const Color _neonRed = Color(0xFFFF4B72);
   static const int _targetMax = 50;
+
   final Random _rng = Random();
   late List<int> _gridNumbers;
   int _nextTarget = 1;
@@ -885,8 +1411,7 @@ class _TechSchulteGridDialogState extends State<_TechSchulteGridDialog>
                         ),
                         onPressed: _isFinished
                             ? () {
-                                final msg =
-                                    '我以${secStr}秒完成"遊戲圖標"誰來挑戰?';
+                                final msg = '我以$secStr秒完成"遊戲圖標"誰來挑戰?';
                                 widget.onSendResult(msg);
                               }
                             : null,

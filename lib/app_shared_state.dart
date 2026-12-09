@@ -14,6 +14,7 @@ class AppSharedState extends ChangeNotifier {
   static const String _prefsKeyUserId = 'persisted_user_id_v1';
   static const String _prefsKeyUserName = 'persisted_user_name_v1';
   static const String _prefsKeyExplicitLogout = 'persisted_explicit_logout_v1';
+
   String currentUserId = '';
   String currentUserName = '遊客';
   String currentUserAvatarUrl = '';
@@ -21,22 +22,29 @@ class AppSharedState extends ChangeNotifier {
   int monthlyCardDays = 0;
   bool isMonthlyCardActive = false;
   bool hasUnlockedStickerPack = false;
-  String favoriteGift = '無需求';
   String userMbti = '';
   bool isSquareActive = true;
   bool _hasRestoredSession = false;
+
   final String sessionGuestId =
       'guest_${DateTime.now().millisecondsSinceEpoch}';
   final Set<String> squareReadPostIds = <String>{};
+  // 已解鎖的小表情包 / 短片圖標 ID（neon_main 預設免費）
+  final Set<String> unlockedEmojiPackIds = <String>{'neon_main'};
+  final List purchaseRecordsList = [];
+
   bool get isAuthenticated => currentUserId.trim().isNotEmpty;
   bool get isGuestMode => !isAuthenticated;
+
   List<bool> paidFriendSlotsUnlocked = [false, false, false, false, false];
   final Map<String, DateTime> friendExpiresAtByUid = {};
   final Set<String> blockedUserIds = <String>{};
   final Set<String> blacklistedUserIds = <String>{};
   final Set<String> blockedGroupIds = <String>{};
+
   void Function(String message, {Duration holdDuration, Color accentColor})?
       onTechBannerRequested;
+
   void showTechBanner(
     String message, {
     Duration holdDuration = const Duration(seconds: 2),
@@ -49,7 +57,99 @@ class AppSharedState extends ChangeNotifier {
     );
   }
 
-  /// 持久化已登入帳號，供重啟 App 時自動登入
+  bool isPackUnlocked(String packId) {
+    final String clean = packId.trim();
+    if (clean.isEmpty || clean == 'neon_main') return true;
+    return unlockedEmojiPackIds.contains(clean);
+  }
+
+  Future<bool> recordPurchaseAndUnlockPack({
+    required String itemType, // 例如 'emoji_pack' 或 'video_sticker'
+    required String itemId,
+    required String itemName,
+    required int pointsCost,
+  }) async {
+    final String cleanId = itemId.trim();
+    final String cleanName = itemName.trim();
+    final int safeCost = pointsCost < 0 ? 0 : pointsCost;
+    if (cleanId.isEmpty) return false;
+    if (pointsBalance < safeCost) return false;
+
+    pointsBalance -= safeCost;
+    unlockedEmojiPackIds.add(cleanId);
+
+    final Map<String, dynamic> recordItem = {
+      'id': 'pur_${DateTime.now().microsecondsSinceEpoch}',
+      'item_type': itemType.trim().isNotEmpty ? itemType.trim() : 'emoji_pack',
+      'item_id': cleanId,
+      'item_name': cleanName.isNotEmpty ? cleanName : cleanId,
+      'points_cost': safeCost,
+      'created_at': DateTime.now().toIso8601String(),
+    };
+    purchaseRecordsList.insert(0, recordItem);
+    _safeNotifyListeners();
+
+    final String uid = resolveActiveUserIdentity().trim();
+    if (uid.isEmpty) return true;
+
+    try {
+      await _supabase.from('profiles').update({
+        'points': pointsBalance,
+        'unlocked_emoji_packs': unlockedEmojiPackIds.toList(),
+      }).eq('id', uid);
+    } catch (_) {
+      try {
+        await _supabase
+            .from('profiles')
+            .update({'points': pointsBalance}).eq('id', uid);
+      } catch (e) {
+        debugPrint('ℹ️ [AppSharedState] 更新點數略過: $e');
+      }
+    }
+
+    try {
+      await _supabase.from('purchase_records').insert({
+        'id': recordItem['id'],
+        'user_id': uid,
+        'item_type': recordItem['item_type'],
+        'item_id': cleanId,
+        'item_name': recordItem['item_name'],
+        'points_cost': safeCost,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    } catch (e) {
+      debugPrint('ℹ️ [AppSharedState] 寫入 purchase_records 略過: $e');
+    }
+    return true;
+  }
+
+  Future<void> fetchPurchaseRecordsFromSupabase() async {
+    final String uid = resolveActiveUserIdentity().trim();
+    if (uid.isEmpty) {
+      purchaseRecordsList.clear();
+      _safeNotifyListeners();
+      return;
+    }
+    try {
+      final rows = await _supabase
+          .from('purchase_records')
+          .select()
+          .eq('user_id', uid)
+          .order('created_at', ascending: false)
+          .limit(60);
+      purchaseRecordsList
+        ..clear()
+        ..addAll(
+          (rows as List)
+              .whereType()
+              .map((r) => Map<String, dynamic>.from(r)),
+        );
+      _safeNotifyListeners();
+    } catch (e) {
+      debugPrint('ℹ️ [AppSharedState] 讀取 purchase_records 略過: $e');
+    }
+  }
+
   Future<void> persistLoginSession({
     required String uid,
     required String name,
@@ -75,12 +175,10 @@ class AppSharedState extends ChangeNotifier {
     }
   }
 
-  /// 清除已記住的登入紀錄（登出或刪除帳戶時使用）
   Future<void> clearPersistedLoginSession() async {
     await persistLoginSession(uid: '', name: '', explicitLogout: true);
   }
 
-  /// App 啟動時還原上次登入的帳號並同步雲端資料
   Future<void> restoreLastLoginSession() async {
     if (_hasRestoredSession && isAuthenticated) {
       await initOrSyncWithSupabase(currentUserId, newName: currentUserName);
@@ -311,8 +409,6 @@ class AppSharedState extends ChangeNotifier {
   }) async {
     final String normGid = normalizeGroupId(groupId, fallbackName: groupName);
     if (normGid.isEmpty) return false;
-    final String cleanGName =
-        groupName.trim().isNotEmpty ? groupName.trim() : normGid;
     final String viewerUid = resolveActiveUserIdentity().trim();
     if (isBlocked) {
       blockedGroupIds.add(normGid);
@@ -330,7 +426,6 @@ class AppSharedState extends ChangeNotifier {
           'to_user_id': normGid,
           'relation_type': 'block_group',
           'status': 'accepted',
-          'gift_name': cleanGName,
           'was_former_friend': false,
           'created_at': DateTime.now().toUtc().toIso8601String(),
           'updated_at': DateTime.now().toUtc().toIso8601String(),
@@ -442,239 +537,6 @@ class AppSharedState extends ChangeNotifier {
   String _monitoredGroupId = '';
   final Map<String, Map<String, dynamic>> _latestGroupRowById = {};
   final Map<String, String> _lastGroupSnapshotSigById = {};
-  final List giftAssets = [
-    {
-      'key': 'monthly_card',
-      'title': 'PULSE月卡',
-      'shortName': 'PULSE月卡',
-      'price': 38,
-      'originalPrice': 78,
-      'tag': '首三月特惠 (剩15天)',
-      'image': 'assets/images/gift/monthly_card.png',
-      'emoji': '🎫',
-      'ptsText': '199分',
-      'self': 0,
-      'gifted': 0,
-      'desc': '解鎖一個月尊榮特權，專屬黃金身分標識。',
-    },
-    {
-      'key': 'ad_card',
-      'title': '廣告卡',
-      'shortName': '廣告卡',
-      'price': 100,
-      'originalPrice': null,
-      'tag': '熱門曝光',
-      'image': 'assets/images/gift/ad_promotion_card.png',
-      'emoji': '🚀',
-      'ptsText': '299分',
-      'self': 0,
-      'gifted': 0,
-      'desc': '用於宣傳動態片與活動片，提升曝光觸及。',
-    },
-    {
-      'key': 'milk_tea_card',
-      'title': '奶茶卡',
-      'shortName': '奶茶',
-      'price': 38,
-      'originalPrice': null,
-      'tag': '社交破冰',
-      'image': 'assets/images/gift/milk_tea_card.png',
-      'emoji': '🧋',
-      'ptsText': '58分',
-      'self': 0,
-      'gifted': 0,
-      'desc': '社交陳列與送禮道具。',
-    },
-    {
-      'key': 'delivery_card',
-      'title': '外賣卡',
-      'shortName': '外賣',
-      'price': 128,
-      'originalPrice': null,
-      'tag': '尊榮美食',
-      'image': 'assets/images/gift/delivery_card.png',
-      'emoji': '🛵',
-      'ptsText': '88分',
-      'self': 0,
-      'gifted': 0,
-      'desc': '社交陳列與送禮道具。',
-    },
-    {
-      'key': 'luxury_watch_card',
-      'title': '名錶卡',
-      'shortName': '名錶',
-      'price': 398,
-      'originalPrice': null,
-      'tag': '身分象徵',
-      'image': 'assets/images/gift/luxury_watch_card.png',
-      'emoji': '⌚',
-      'ptsText': '1888分',
-      'self': 0,
-      'gifted': 0,
-      'desc': '社交陳列與送禮道具。',
-    },
-    {
-      'key': 'supercar_card',
-      'title': '超跑卡',
-      'shortName': '跑車',
-      'price': 788,
-      'originalPrice': null,
-      'tag': '豪氣尊榮',
-      'image': 'assets/images/gift/supercar_card.png',
-      'emoji': '🏎️',
-      'ptsText': '5200分',
-      'self': 0,
-      'gifted': 0,
-      'desc': '社交陳列與送禮道具。',
-    },
-    {
-      'key': 'handbag_card',
-      'title': '手袋卡',
-      'shortName': '手袋',
-      'price': 1388,
-      'originalPrice': null,
-      'tag': '頂級奢華',
-      'image': 'assets/images/gift/handbag_card.png',
-      'emoji': '👜',
-      'ptsText': '2888分',
-      'self': 0,
-      'gifted': 0,
-      'desc': '社交陳列與送禮道具。',
-    },
-  ];
-
-  Map<String, dynamic> exportGiftCountsMap() {
-    final Map<String, dynamic> counts = {};
-    for (final item in giftAssets) {
-      if (item is! Map) continue;
-      final String k = (item['key'] ?? '').toString();
-      final String t = (item['title'] ?? '').toString();
-      final record = {
-        'self': (item['self'] as int?) ?? 0,
-        'gifted': (item['gifted'] as int?) ?? 0,
-      };
-      if (k.isNotEmpty) counts[k] = record;
-      if (t.isNotEmpty && t != k) counts[t] = record;
-    }
-    return counts;
-  }
-
-  void importGiftCountsMap(Map<dynamic, dynamic> cloudMap) {
-    for (final item in giftAssets) {
-      if (item is! Map) continue;
-      final String key = (item['key'] ?? '').toString();
-      final String title = (item['title'] ?? '').toString();
-      dynamic val = cloudMap[key] ?? cloudMap[title];
-      if (val == null && (key == 'monthly_card' || title == 'PULSE月卡')) {
-        val = cloudMap['搭子月卡'] ?? cloudMap['PULSE月卡'] ?? cloudMap['monthly_card'];
-      }
-      if (val is Map) {
-        item['self'] = (val['self'] as int?) ?? 0;
-        item['gifted'] = (val['gifted'] as int?) ?? 0;
-      } else if (val is int) {
-        item['self'] = val;
-        item['gifted'] = 0;
-      }
-    }
-    _safeNotifyListeners();
-  }
-
-  Future<void> syncGiftCountsToSupabase() async {
-    final String uid = resolveActiveUserIdentity();
-    if (uid.isEmpty) return;
-    final int safePoints = pointsBalance < 0 ? 0 : pointsBalance;
-    pointsBalance = safePoints;
-    try {
-      await _supabase.from('profiles').update({
-        'gift_counts': exportGiftCountsMap(),
-        'points': safePoints,
-        'monthly_card_days': monthlyCardDays,
-        'is_monthly_active': isMonthlyCardActive || monthlyCardDays > 0,
-      }).eq('id', uid);
-    } catch (_) {
-      try {
-        await _supabase.from('profiles').upsert({
-          'id': uid,
-          'gift_counts': exportGiftCountsMap(),
-          'points': safePoints,
-          'monthly_card_days': monthlyCardDays,
-          'is_monthly_active': isMonthlyCardActive || monthlyCardDays > 0,
-        });
-      } catch (_) {}
-    }
-  }
-
-  /// 收到他人贈送禮物入庫：只加 gifted 庫存，絕不直接加天數，且不能轉送他人
-  void creditReceivedGift(String title, {int quantity = 1}) {
-    final asset = findAssetByTitle(title);
-    if (asset == null || quantity <= 0) return;
-    asset['gifted'] = ((asset['gifted'] as int?) ?? 0) + quantity;
-    syncGiftCountsToSupabase();
-    _safeNotifyListeners();
-  }
-
-  /// 從 Wallet 點擊「啟用月卡 (+30天)」時調用：優先消耗受贈庫存 (gifted)，才增加天數
-  Future<bool> activateMonthlyCardDirectly({int addDays = 30}) async {
-    final asset = findAssetByTitle('PULSE月卡') ?? findAssetByTitle('搭子月卡');
-    if (asset == null) return false;
-    int selfCount = (asset['self'] as int?) ?? 0;
-    int giftedCount = (asset['gifted'] as int?) ?? 0;
-    if (selfCount + giftedCount < 1) return false;
-    // 優先消耗不能轉贈的受贈月卡
-    if (giftedCount > 0) {
-      giftedCount -= 1;
-    } else {
-      selfCount -= 1;
-    }
-    asset['self'] = selfCount;
-    asset['gifted'] = giftedCount;
-    final int newDays = monthlyCardDays + addDays;
-    monthlyCardDays = newDays;
-    isMonthlyCardActive = newDays > 0;
-    final String uid = resolveActiveUserIdentity();
-    if (uid.isNotEmpty) {
-      try {
-        await _supabase.from('profiles').update({
-          'gift_counts': exportGiftCountsMap(),
-          'monthly_card_days': newDays,
-          'is_monthly_active': newDays > 0,
-        }).eq('id', uid);
-      } catch (e) {
-        debugPrint('❌ [AppSharedState] 寫入雲端月卡天數失敗: $e');
-        try {
-          await _supabase.from('profiles').upsert({
-            'id': uid,
-            'gift_counts': exportGiftCountsMap(),
-            'monthly_card_days': newDays,
-            'is_monthly_active': newDays > 0,
-          });
-        } catch (_) {}
-      }
-    }
-    _safeNotifyListeners();
-    return true;
-  }
-
-  /// 消耗 1 張廣告卡解鎖 12 款大表情包功能，並同步至 Supabase profiles
-  Future<bool> unlockStickerPackWithAdCard() async {
-    if (hasUnlockedStickerPack) return true;
-    final bool consumed = consumeCardForSelfUse('廣告卡', quantity: 1) ||
-        consumeCardForSelfUse('ad_card', quantity: 1);
-    if (!consumed) return false;
-    hasUnlockedStickerPack = true;
-    final String uid = resolveActiveUserIdentity();
-    if (uid.isNotEmpty) {
-      try {
-        await _supabase.from('profiles').update({
-          'has_unlocked_stickers': true,
-        }).eq('id', uid);
-      } catch (e) {
-        debugPrint('ℹ️ [AppSharedState] 更新 has_unlocked_stickers 略過: $e');
-      }
-    }
-    _safeNotifyListeners();
-    return true;
-  }
 
   Future<bool> submitPostReportToSupabase({
     required String postId,
@@ -766,7 +628,6 @@ class AppSharedState extends ChangeNotifier {
           'to_user_id': cleanTargetUid,
           'relation_type': 'block',
           'status': 'accepted',
-          'gift_name': '無需求',
           'was_former_friend': false,
           'created_at': DateTime.now().toUtc().toIso8601String(),
           'updated_at': DateTime.now().toUtc().toIso8601String(),
@@ -821,7 +682,6 @@ class AppSharedState extends ChangeNotifier {
           'to_user_id': cleanTargetUid,
           'relation_type': 'blacklist',
           'status': 'accepted',
-          'gift_name': '無需求',
           'was_former_friend': false,
           'created_at': DateTime.now().toUtc().toIso8601String(),
           'updated_at': DateTime.now().toUtc().toIso8601String(),
@@ -842,6 +702,7 @@ class AppSharedState extends ChangeNotifier {
   }
 
   void notifyStateChanged() => _safeNotifyListeners();
+
   Map<String, dynamic>? getLatestGroupRow(String groupId) {
     final String gid = groupId.trim();
     if (gid.isNotEmpty) return _latestGroupRowById[gid];
@@ -1086,6 +947,7 @@ class AppSharedState extends ChangeNotifier {
   }
 
   List userInterestTags = ['探店', '微醺酒吧', '茶飲咖啡'];
+
   void updateUserMbti(String mbti) {
     userMbti = mbti.trim().toUpperCase();
   }
@@ -1207,14 +1069,21 @@ class AppSharedState extends ChangeNotifier {
               : (int.tryParse(rawPts.toString()) ?? pointsBalance);
         }
         if (data['monthly_card_days'] != null) {
-          monthlyCardDays = (data['monthly_card_days'] as int?) ?? monthlyCardDays;
+          monthlyCardDays =
+              (data['monthly_card_days'] as int?) ?? monthlyCardDays;
           isMonthlyCardActive = monthlyCardDays > 0;
         }
         if (data['has_unlocked_stickers'] != null) {
           hasUnlockedStickerPack = data['has_unlocked_stickers'] == true;
         }
-        if (data['gift_counts'] is Map) {
-          importGiftCountsMap(data['gift_counts'] as Map);
+        if (data['unlocked_emoji_packs'] is List) {
+          unlockedEmojiPackIds
+            ..clear()
+            ..add('neon_main');
+          for (final p in (data['unlocked_emoji_packs'] as List)) {
+            final String cleanPack = p.toString().trim();
+            if (cleanPack.isNotEmpty) unlockedEmojiPackIds.add(cleanPack);
+          }
         }
         if (data['paid_friend_slots'] is List &&
             (data['paid_friend_slots'] as List).isNotEmpty) {
@@ -1225,14 +1094,31 @@ class AppSharedState extends ChangeNotifier {
             paidFriendSlotsUnlocked[i] = rawSlots[i] == true;
           }
         }
-        if (data['favorite_gift'] != null) {
-          final String fav = data['favorite_gift'].toString().trim();
-          if (fav.isNotEmpty) {
-            favoriteGift = (fav == '搭子月卡') ? 'PULSE月卡' : fav;
-          }
-        }
         if (data['interest_tags'] is List) {
           updateUserInterestTags(data['interest_tags'] as List);
+        }
+        if (data['show_birthday_constellation'] != null) {
+          showBirthdayConstellation =
+              data['show_birthday_constellation'] == true;
+        }
+        if (data['show_activity_record'] != null) {
+          showActivityRecord = data['show_activity_record'] == true;
+        }
+        if (data['show_interest_tags'] != null) {
+          showInterestTags = data['show_interest_tags'] == true;
+        }
+        if (data['show_bottom_tabs'] != null) {
+          showBottomTabs = data['show_bottom_tabs'] == true;
+        }
+        if (data['private_dynamic_for_non_friends'] != null) {
+          privateDynamicForNonFriends =
+              data['private_dynamic_for_non_friends'] == true;
+        }
+        if (data['search_by_id'] != null) {
+          searchById = data['search_by_id'] == true;
+        }
+        if (data['recommend_to_nearby'] != null) {
+          recommendToNearby = data['recommend_to_nearby'] == true;
         }
         final String nickname = (data['nickname'] ?? '').toString().trim();
         if (nickname.isNotEmpty) {
@@ -1244,9 +1130,29 @@ class AppSharedState extends ChangeNotifier {
       }
       await hydrateModerationFromSupabase();
       await fetchFriendsFromSupabase();
+      await fetchPurchaseRecordsFromSupabase();
       _safeNotifyListeners();
     } catch (e) {
       debugPrint('❌ AppSharedState 同步 Supabase 失敗: $e');
+    }
+  }
+
+  Future<void> savePrivacySettingsToSupabase() async {
+    final String uid = resolveActiveUserIdentity().trim();
+    if (uid.isEmpty) return;
+    try {
+      await _supabase.from('profiles').update({
+        'show_birthday_constellation': showBirthdayConstellation,
+        'show_activity_record': showActivityRecord,
+        'show_interest_tags': showInterestTags,
+        'show_bottom_tabs': showBottomTabs,
+        'private_dynamic_for_non_friends': privateDynamicForNonFriends,
+        'search_by_id': searchById,
+        'recommend_to_nearby': recommendToNearby,
+      }).eq('id', uid);
+      _safeNotifyListeners();
+    } catch (e) {
+      debugPrint('❌ [AppSharedState] 寫入隱私設定至 Supabase 失敗: $e');
     }
   }
 
@@ -1260,22 +1166,6 @@ class AppSharedState extends ChangeNotifier {
       _safeNotifyListeners();
     } catch (e) {
       debugPrint('❌ 寫入 MBTI 至 Supabase 失敗: $e');
-    }
-  }
-
-  Future saveFavoriteGiftToSupabase(String giftName) async {
-    final String cleanGift = (giftName.trim() == '搭子月卡') ? 'PULSE月卡' : giftName.trim();
-    if (cleanGift.isEmpty) return;
-    favoriteGift = cleanGift;
-    final String uid = resolveActiveUserIdentity();
-    if (uid.isEmpty) return;
-    try {
-      await _supabase
-          .from('profiles')
-          .update({'favorite_gift': cleanGift}).eq('id', uid);
-      _safeNotifyListeners();
-    } catch (e) {
-      debugPrint('❌ 寫入喜好禮品至 Supabase 失敗: $e');
     }
   }
 
@@ -1304,6 +1194,7 @@ class AppSharedState extends ChangeNotifier {
   final List localExitedGroupsList = [];
   final Map _latestCloudMsgByCardId = {};
   final Map _groupJoinStateByGroupId = {};
+
   Map get latestCloudMsgByCardId => _latestCloudMsgByCardId;
 
   Map getOrCreateGroupJoinState(String groupId) {
@@ -1482,7 +1373,10 @@ class AppSharedState extends ChangeNotifier {
     monthlyCardDays = 0;
     isMonthlyCardActive = false;
     hasUnlockedStickerPack = false;
-    favoriteGift = '無需求';
+    unlockedEmojiPackIds
+      ..clear()
+      ..add('neon_main');
+    purchaseRecordsList.clear();
     blockedUserIds.clear();
     blacklistedUserIds.clear();
     blockedGroupIds.clear();
@@ -1562,21 +1456,18 @@ class AppSharedState extends ChangeNotifier {
   void recordSentFriendRequest({
     required String targetUid,
     required String targetName,
-    String giftName = '無需求',
     bool wasFormerFriend = false,
     String avatarUrl = '',
   }) {
     final String cleanUid = targetUid.trim();
     final String cleanName =
         targetName.trim().isNotEmpty ? targetName.trim() : cleanUid;
-    final String resolvedGift = (giftName.trim() == '搭子月卡') ? 'PULSE月卡' : giftName;
     _removeMatchingEntries(localDeletedList, cleanUid, cleanName);
     _removeMatchingEntries(localAppliedList, cleanUid, cleanName);
     localAppliedList.insert(0, {
       'id': cleanUid,
       'name': cleanName,
       'status': '待通過',
-      'gift': resolvedGift.isNotEmpty ? resolvedGift : '無需求',
       'avatar_url': avatarUrl,
       'createdAt': DateTime.now(),
       'wasFormerFriend': wasFormerFriend,
@@ -1605,13 +1496,11 @@ class AppSharedState extends ChangeNotifier {
   void recordAcceptFriendRequest({
     required String applicantUid,
     required String applicantName,
-    String giftName = '無需求',
     String avatarUrl = '',
   }) {
     final String cleanUid = applicantUid.trim();
     final String cleanName =
         applicantName.trim().isNotEmpty ? applicantName.trim() : cleanUid;
-    final String resolvedGift = (giftName.trim() == '搭子月卡') ? 'PULSE月卡' : giftName;
     _removeMatchingEntries(localReceivedList, cleanUid, cleanName);
     _removeMatchingEntries(localDeletedList, cleanUid, cleanName);
     _removeMatchingEntries(localFriendsList, cleanUid, cleanName);
@@ -1637,7 +1526,6 @@ class AppSharedState extends ChangeNotifier {
       'to_user_id': currentUserId,
       'relation_type': 'friend',
       'status': 'accepted',
-      'gift_name': resolvedGift,
       'was_former_friend': false,
       'created_at': newCreatedAt.toUtc().toIso8601String(),
       'updated_at': newCreatedAt.toUtc().toIso8601String(),
@@ -1712,17 +1600,7 @@ class AppSharedState extends ChangeNotifier {
     _safeNotifyListeners();
   }
 
-  final List notificationsList = [
-    {
-      'id': 'n_1',
-      'category': '退禮',
-      'title': '48 小時未批自動退回禮物',
-      'body': '好友申請逾 48 小時未批核，將自動退回禮物卡。',
-      'time': '剛剛',
-      'unread': false,
-      'target': 'friends',
-    },
-  ];
+  final List notificationsList = [];
 
   int get unreadNotificationCount => notificationsList
       .where((item) => item is Map && item['unread'] == true)
@@ -1759,9 +1637,10 @@ class AppSharedState extends ChangeNotifier {
   bool showActivityRecord = true;
   bool showInterestTags = true;
   bool showBottomTabs = true;
-  bool privateDynamicForNonFriends = true;
+  bool privateDynamicForNonFriends = false;
   bool searchById = true;
   bool recommendToNearby = true;
+
   final Map _chatMessagesByRoom = {};
   final Map hongkongDistrictStats = {
     '香港島': {'count': 45, 'people': 890},
@@ -1780,95 +1659,6 @@ class AppSharedState extends ChangeNotifier {
     '坪山': {'count': 12, 'people': 160},
     '大鵬': {'count': 8, 'people': 110},
   };
-  static const Map<String, String> _assetAliasToTitle = {
-    '月卡': 'PULSE月卡',
-    '搭子月卡': 'PULSE月卡',
-    'pulse月卡': 'PULSE月卡',
-    'PULSE': 'PULSE月卡',
-    'monthly_card': 'PULSE月卡',
-    '跑車卡': '超跑卡',
-    '跑車': '超跑卡',
-    '奶茶': '奶茶卡',
-    '外賣': '外賣卡',
-    '名錶': '名錶卡',
-    '手袋': '手袋卡',
-    '廣告': '廣告卡',
-    'ad_card': '廣告卡',
-  };
-
-  Map? findAssetByTitle(String title) {
-    final String normalized = _assetAliasToTitle[title] ?? title;
-    for (final item in giftAssets) {
-      if (item is! Map) continue;
-      if (item['title'].toString() == normalized ||
-          item['shortName'].toString() == title ||
-          item['key'].toString() == title ||
-          (normalized == 'PULSE月卡' && item['key'] == 'monthly_card')) {
-        return item;
-      }
-    }
-    return null;
-  }
-
-  int getTotalCardCount(String title) {
-    final asset = findAssetByTitle(title);
-    if (asset == null) return 0;
-    return ((asset['self'] as int?) ?? 0) + ((asset['gifted'] as int?) ?? 0);
-  }
-
-  /// 轉贈/送禮：嚴格只扣除自充庫存 (self)，受贈 (gifted) 永遠不可送人
-  bool consumeSelfCardForGift(String title, {int quantity = 1}) {
-    final asset = findAssetByTitle(title);
-    if (asset == null || quantity <= 0) return false;
-    final int selfCount = (asset['self'] as int?) ?? 0;
-    if (selfCount < quantity) return false;
-    asset['self'] = selfCount - quantity;
-    syncGiftCountsToSupabase();
-    _safeNotifyListeners();
-    return true;
-  }
-
-  void refundSelfCard(String title, {int quantity = 1}) {
-    final asset = findAssetByTitle(title);
-    if (asset == null || quantity <= 0) return;
-    asset['self'] = ((asset['self'] as int?) ?? 0) + quantity;
-    syncGiftCountsToSupabase();
-    _safeNotifyListeners();
-  }
-
-  void refundExpiredGift(String title,
-      {int quantity = 1, bool toGifted = false}) {
-    final asset = findAssetByTitle(title);
-    if (asset == null || quantity <= 0) return;
-    final String field = toGifted ? 'gifted' : 'self';
-    asset[field] = ((asset[field] as int?) ?? 0) + quantity;
-    syncGiftCountsToSupabase();
-    _safeNotifyListeners();
-  }
-
-  bool consumeCardForSelfUse(String title, {int quantity = 1}) {
-    final asset = findAssetByTitle(title);
-    if (asset == null || quantity <= 0) return false;
-    int selfCount = (asset['self'] as int?) ?? 0;
-    int giftedCount = (asset['gifted'] as int?) ?? 0;
-    if (selfCount + giftedCount < quantity) return false;
-    int remain = quantity;
-    if (giftedCount > 0) {
-      final int takeGifted = giftedCount < remain ? giftedCount : remain;
-      giftedCount -= takeGifted;
-      remain -= takeGifted;
-    }
-    if (remain > 0 && selfCount >= remain) {
-      selfCount -= remain;
-      remain = 0;
-    }
-    if (remain > 0) return false;
-    asset['self'] = selfCount;
-    asset['gifted'] = giftedCount;
-    syncGiftCountsToSupabase();
-    _safeNotifyListeners();
-    return true;
-  }
 
   String buildChatRoomKey({required String chatTitle, required bool isGroup}) {
     final String uid = resolveActiveUserIdentity();
@@ -1936,7 +1726,7 @@ class AppSharedState extends ChangeNotifier {
       final rows = await _supabase
           .from('chat_messages')
           .select(
-              'id, sender_id, recipient_id, message, msg_type, gift_name, read_by, created_at')
+              'id, sender_id, recipient_id, message, msg_type, read_by, created_at')
           .eq('room_id', cleanRoom)
           .order('created_at', ascending: true);
       if (rows.isNotEmpty) {
@@ -1949,8 +1739,6 @@ class AppSharedState extends ChangeNotifier {
               final String timeDisplay = dt != null
                   ? '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}'
                   : '';
-              final String giftName = (row['gift_name'] ?? '').toString();
-              final asset = findAssetByTitle(giftName);
               final List readByList = row['read_by'] is List
                   ? List.from(row['read_by'] as List)
                   : const [];
@@ -1964,10 +1752,6 @@ class AppSharedState extends ChangeNotifier {
                 'text': (row['message'] ?? '').toString(),
                 'type': (row['msg_type'] ?? 'text').toString(),
                 'readBy': readByList,
-                'giftEmoji': (asset?['emoji'] ?? '🎁').toString(),
-                'giftName': giftName,
-                'giftImage': (asset?['image'] ?? '').toString(),
-                'giftVideo': (asset?['video'] ?? '').toString(),
               };
             }(),
           ],
@@ -2020,7 +1804,6 @@ class AppSharedState extends ChangeNotifier {
         'recipient_id': rId,
         'message': text,
         'msg_type': (messagePayload['type'] ?? 'text').toString(),
-        'gift_name': (messagePayload['giftName'] ?? '').toString(),
         'created_at': DateTime.now().toUtc().toIso8601String(),
       });
     } catch (e) {

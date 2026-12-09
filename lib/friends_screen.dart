@@ -11,6 +11,7 @@ import 'ranking_screen.dart';
 
 class FriendsListScreen extends StatefulWidget {
   const FriendsListScreen({super.key});
+
   @override
   State<FriendsListScreen> createState() => _FriendsListScreenState();
 }
@@ -22,11 +23,11 @@ class _FriendsListScreenState extends State<FriendsListScreen>
   static const FontWeight _thinWeight = FontWeight.w300;
   static const int _friendTermDays = 30;
   static const int _visibleLimitBeforeCollapse = 5;
-  static const int _autoRefundHours = 48;
   static const int _freeFollowingLimit = 30;
   static const int _vipFollowingLimit = 100;
   static const int _freeFriendSlots = 5;
   static const int _maxFriendSlots = 10;
+  static const int _friendSlotCostPoints = 38;
 
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _searchController = TextEditingController();
@@ -44,7 +45,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
   String _searchKeyword = '';
   int _selectedCategoryIndex = 2;
   String _lastTrackedUid = '';
-  late String _applicationThresholdGift;
 
   final Map _profilesByUid = {};
   final Map<String, DateTime> _friendExpiresAtByUid = {};
@@ -58,17 +58,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
   final Map<int, GlobalKey> _categoryKeys = {
     for (int i = 0; i < 8; i++) i: GlobalKey(),
   };
-
-  static const List<String> _giftOptions = [
-    '無需求',
-    '搭子月卡',
-    '廣告卡',
-    '奶茶卡',
-    '外賣卡',
-    '名錶卡',
-    '超跑卡',
-    '手袋卡',
-  ];
 
   List _friendsList = [];
   List _appliedList = [];
@@ -136,13 +125,51 @@ class _FriendsListScreenState extends State<FriendsListScreen>
         (gName.isNotEmpty && _shared.isGroupBlocked(gName));
   }
 
+  Future<void> _syncMembershipAndPointsToSupabase() async {
+    final String uid = _currentUserId;
+    if (uid.isEmpty) return;
+    final int safePoints = _shared.pointsBalance < 0 ? 0 : _shared.pointsBalance;
+    _shared.pointsBalance = safePoints;
+    try {
+      await _supabase.from('profiles').update({
+        'points': safePoints,
+        'monthly_card_days': _shared.monthlyCardDays,
+        'is_monthly_active':
+            _shared.isMonthlyCardActive || _shared.monthlyCardDays > 0,
+      }).eq('id', uid);
+    } catch (e) {
+      debugPrint('❌ [Friends] 同步 profiles 失敗: $e');
+    }
+  }
+
+  Future<void> _insertFriendPurchaseRecord({
+    required String itemId,
+    required String itemName,
+    required int pointsCost,
+  }) async {
+    final String uid = _currentUserId;
+    if (uid.isEmpty) return;
+    try {
+      await _supabase.from('purchase_records').insert({
+        'id': 'pr_${DateTime.now().microsecondsSinceEpoch}',
+        'user_id': uid,
+        'item_type': 'friend_slot',
+        'item_id': itemId,
+        'item_name': itemName,
+        'points_cost': pointsCost,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    } catch (e) {
+      debugPrint('❌ [Friends] 寫入 purchase_records 失敗: $e');
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _shared.addListener(_onSharedStateUpdated);
     _lastTrackedUid = _currentUserId;
-    _applicationThresholdGift = _shared.favoriteGift;
     if (_isLoggedIn &&
         _shared.isMonthlyCardActive &&
         !_paidSlotsUnlocked.contains(true)) {
@@ -159,7 +186,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
 
   void _onSharedStateUpdated() {
     if (_isDisposed || !mounted) return;
-    _applicationThresholdGift = _shared.favoriteGift;
     final String nowUid = _currentUserId;
     if (!_isLoggedIn || nowUid.isEmpty) {
       _lastTrackedUid = '';
@@ -185,7 +211,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (!_isDisposed && mounted) {
-      _applicationThresholdGift = _shared.favoriteGift;
       if (_isLoggedIn) {
         _seedFromLocalCache();
       } else {
@@ -197,7 +222,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_isDisposed || !mounted || state != AppLifecycleState.resumed) return;
-    _applicationThresholdGift = _shared.favoriteGift;
     if (!_isLoggedIn) {
       _clearGuestFriendsState();
       setState(() {});
@@ -270,6 +294,10 @@ class _FriendsListScreenState extends State<FriendsListScreen>
   Future<void> _renewFriendWithMonthlyCard(Map friend, String displayName) async {
     if (!await _ensureLoggedIn('請先登入或註冊以續約好友效期')) return;
     final String uid = (friend['id'] ?? '').toString().trim();
+    if (_shared.monthlyCardDays < 30) {
+      _notifyTech('月卡天數不足', accentColor: _neonYellow);
+      return;
+    }
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -282,7 +310,7 @@ class _FriendsListScreenState extends State<FriendsListScreen>
             style: TextStyle(
                 color: _neonYellow, fontSize: 16, fontWeight: _thinWeight)),
         content: Text(
-          '與「$displayName」的好友效期即將到期，是否消耗 1 張搭子月卡，為這段好友關係續約 +30 天？',
+          '是否使用月卡權益，為與「$displayName」的好友關係續約 +30 天？',
           style: const TextStyle(
               color: Colors.white70,
               fontSize: 12.5,
@@ -310,10 +338,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
       ),
     );
     if (confirmed != true || _isDisposed || !mounted) return;
-    if (!_shared.consumeCardForSelfUse('搭子月卡', quantity: 1)) {
-      _notifyTech('月卡庫存不足', accentColor: _neonYellow);
-      return;
-    }
     final DateTime currentExpiry = _resolveFriendExpiryDate(friend);
     final DateTime base =
         currentExpiry.isAfter(DateTime.now()) ? currentExpiry : DateTime.now();
@@ -323,7 +347,7 @@ class _FriendsListScreenState extends State<FriendsListScreen>
       _shared.friendExpiresAtByUid[uid] = nextExpiry;
     }
     friend['expires_at'] = nextExpiry.toIso8601String();
-    await _shared.syncGiftCountsToSupabase();
+    await _syncMembershipAndPointsToSupabase();
     if (uid.isNotEmpty) {
       await _shared.syncFriendRenewalToSupabase(
         peerUid: uid,
@@ -479,7 +503,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
     final String relRowId = (row['id'] ?? '').toString().trim();
     final String rType = (row['relation_type'] ?? '').toString().trim();
     final String st = (row['status'] ?? '').toString().trim();
-    final String gift = (row['gift_name'] ?? '無需求').toString().trim();
     final bool former = row['was_former_friend'] == true;
     final DateTime createdAt = _parseCreatedAt(row['created_at']);
     final String peerName = _resolveDisplayNameForUid(peerUid);
@@ -540,7 +563,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
         'id': peerUid,
         'name': peerName,
         'status': isOutgoing ? '待通過' : '待確認',
-        'gift': gift.isNotEmpty ? gift : '無需求',
         'avatar_url': avatarUrl,
         'createdAt': createdAt,
         'relId': relRowId,
@@ -675,7 +697,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
           _followersList = nextFollowers;
           _deletedList = nextDeleted;
         });
-        _processExpiredRequests48Hours();
       }
     } catch (e) {
       debugPrint('❌ FriendsList 讀取 friend_relations 失敗: $e');
@@ -693,18 +714,13 @@ class _FriendsListScreenState extends State<FriendsListScreen>
     required String status,
     required bool isOutgoing,
     required String toastText,
-    bool refundGift = false,
   }) async {
     if (!await _ensureLoggedIn('請先登入或註冊以處理好友申請')) return;
     final String activeUid = _currentUserId;
     final String peerUid = (item['id'] ?? '').toString().trim();
-    final String gift = (item['gift'] ?? '無需求').toString().trim();
     final bool former = item['wasFormerFriend'] == true;
     final String relId = (item['relId'] ?? '').toString().trim();
     if (activeUid.isEmpty || peerUid.isEmpty) return;
-    if (refundGift && gift.isNotEmpty && gift != '無需求') {
-      _shared.refundSelfCard(gift, quantity: 1);
-    }
     try {
       final String senderId = isOutgoing ? activeUid : peerUid;
       final String receiverId = isOutgoing ? peerUid : activeUid;
@@ -719,7 +735,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
         'to_user_id': receiverId,
         'relation_type': relType,
         'status': status,
-        'gift_name': gift.isNotEmpty ? gift : '無需求',
         'was_former_friend': former,
         'updated_at': DateTime.now().toIso8601String(),
       });
@@ -744,7 +759,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
       applicantUid: applicantUid,
       applicantName: _resolveDisplayNameForUid(applicantUid,
           fallbackName: (item['name'] ?? '').toString()),
-      giftName: (item['gift'] ?? '無需求').toString().trim(),
       avatarUrl: _resolvePersonAvatarUrl(item),
     );
     _seedFromLocalCache();
@@ -781,7 +795,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
     final String targetUid = (item['id'] ?? '').toString().trim();
     if (targetUid.isEmpty) return;
     final bool former = item['wasFormerFriend'] == true;
-    final String gift = (item['gift'] ?? '無需求').toString().trim();
     _shared.recordCancelFriendRequest(
       targetUid,
       targetName: _resolveDisplayNameForUid(targetUid,
@@ -793,10 +806,7 @@ class _FriendsListScreenState extends State<FriendsListScreen>
       item: item,
       status: former ? 'deleted' : 'cancelled',
       isOutgoing: true,
-      refundGift: true,
-      toastText: (gift.isNotEmpty && gift != '無需求')
-          ? '已撤回並退回$gift'
-          : '已撤回好友申請',
+      toastText: '已撤回好友申請',
     );
   }
 
@@ -852,6 +862,7 @@ class _FriendsListScreenState extends State<FriendsListScreen>
       return _isRelatedCreator(uid) ||
           (uid.isEmpty && myName.isNotEmpty && name == myName);
     }
+
     if (row['group_members'] is List) {
       for (final m in (row['group_members'] as List)) {
         if (m is Map && matchesMember(m)) return true;
@@ -865,42 +876,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
       }
     }
     return false;
-  }
-
-  void _processExpiredRequests48Hours() {
-    final now = DateTime.now();
-    bool hasRefunded = false;
-    List filterExpired(List source, {required bool refund}) {
-      final List kept = [];
-      for (final item in source) {
-        if (item is! Map) continue;
-        final DateTime createdAt = (item['createdAt'] as DateTime?) ?? now;
-        final String gift = (item['gift'] ?? '').toString();
-        if (now.difference(createdAt).inHours >= _autoRefundHours) {
-          if (refund && gift.isNotEmpty && gift != '無需求') {
-            _shared.refundExpiredGift(gift, quantity: 1);
-            hasRefunded = true;
-          }
-        } else {
-          kept.add(item);
-        }
-      }
-      return kept;
-    }
-    _appliedList = filterExpired(_appliedList, refund: true);
-    _receivedList = filterExpired(_receivedList, refund: false);
-    if (hasRefunded && !_isDisposed && mounted) {
-      _notifyTech('逾48h已退禮', accentColor: _neonYellow);
-    }
-  }
-
-  String _formatRemaining48hText(Map item) {
-    final DateTime? createdAt = item['createdAt'] as DateTime?;
-    if (createdAt == null) return '48h內有效';
-    final int remainingHours = (_autoRefundHours -
-            DateTime.now().difference(createdAt).inHours)
-        .clamp(0, _autoRefundHours);
-    return '剩 ${remainingHours}h 退禮';
   }
 
   Future<void> _loadGroupsFromSupabase() async {
@@ -1058,256 +1033,106 @@ class _FriendsListScreenState extends State<FriendsListScreen>
     ).then((_) => _loadGroupsFromSupabase());
   }
 
-  void _showApplicationThresholdDialog() async {
-    if (!await _ensureLoggedIn('請先登入或註冊以設置好友門檻')) return;
-    String tempGift = _applicationThresholdGift;
-    showDialog(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          return AlertDialog(
-            backgroundColor: const Color(0xFF151C2B),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: _neonBlue.withValues(alpha: 0.35)),
-            ),
-            title: const Text('被申請門檻設置',
-                style: TextStyle(
-                    color: _neonBlue, fontSize: 16, fontWeight: _thinWeight)),
-            content: SizedBox(
-              width: double.maxFinite,
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text(
-                      '調整他人向您提出好友申請時的禮品門檻。\n若申請提出後 48 小時內未批核，系統將自動退回禮物。',
-                      style: TextStyle(
-                          color: Colors.white70,
-                          fontSize: 11.5,
-                          height: 1.5,
-                          fontWeight: _thinWeight),
-                    ),
-                    const SizedBox(height: 12),
-                    Divider(color: _neonBlue.withValues(alpha: 0.2), height: 1),
-                    const SizedBox(height: 6),
-                    for (final option in _giftOptions)
-                      RadioListTile<String>(
-                        title: Text(
-                          option,
-                          style: TextStyle(
-                            color:
-                                tempGift == option ? _neonYellow : Colors.white,
-                            fontSize: 13,
-                            fontWeight: _thinWeight,
-                          ),
-                        ),
-                        value: option,
-                        groupValue: tempGift,
-                        activeColor: _neonYellow,
-                        dense: true,
-                        onChanged: (val) {
-                          if (val != null) {
-                            setDialogState(() => tempGift = val);
-                          }
-                        },
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('取消',
-                    style:
-                        TextStyle(color: Colors.white54, fontWeight: _thinWeight)),
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF102433),
-                  side: const BorderSide(color: _neonBlue),
-                ),
-                onPressed: () {
-                  setState(() {
-                    _applicationThresholdGift = tempGift;
-                    _shared.favoriteGift = tempGift;
-                  });
-                  _shared.saveFavoriteGiftToSupabase(tempGift);
-                  Navigator.pop(dialogContext);
-                  _notifyTech('門檻已設為$tempGift', accentColor: _neonBlue);
-                },
-                child: const Text('完成',
-                    style:
-                        TextStyle(color: _neonBlue, fontWeight: _thinWeight)),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
   void _onTapPaidFriendSlot(int paidIndex) async {
     if (!await _ensureLoggedIn('請先登入或註冊以開啟好友格位')) return;
     if (_isUnlockingSlot || _isDisposed || _paidSlotsUnlocked[paidIndex] == true) {
       return;
     }
     final int slotNumber = paidIndex + 6;
-    final bool isFirstPaidCard = !_paidSlotsUnlocked.contains(true);
-    bool showSlotRuleDetail = false;
+    if (_shared.pointsBalance < _friendSlotCostPoints) {
+      _notifyTech(
+        '點數不足 $_friendSlotCostPoints 點',
+        accentColor: const Color(0xFFFF4B72),
+      );
+      return;
+    }
     showDialog(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          return AlertDialog(
-            backgroundColor: const Color(0xFF151C2B),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: _neonYellow.withValues(alpha: 0.35)),
-            ),
-            title: Row(
-              children: [
-                const Icon(Icons.lock_rounded, color: _neonYellow, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text('開啟第 $slotNumber 格好友位',
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: _thinWeight)),
-                ),
-                GestureDetector(
-                  onTap: () => setDialogState(
-                      () => showSlotRuleDetail = !showSlotRuleDetail),
-                  child: Container(
-                    width: 22,
-                    height: 22,
-                    decoration: BoxDecoration(
-                      color: showSlotRuleDetail
-                          ? _neonYellow.withValues(alpha: 0.2)
-                          : const Color(0xFF102433),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: showSlotRuleDetail
-                            ? _neonYellow
-                            : _neonBlue.withValues(alpha: 0.7),
-                      ),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      '?',
-                      style: TextStyle(
-                        color: showSlotRuleDetail ? _neonYellow : _neonBlue,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '確定現在要消耗一張月卡，開啟這個好友格位嗎？',
-                  style: TextStyle(
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF151C2B),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: _neonYellow.withValues(alpha: 0.45)),
+        ),
+        title: Row(
+          children: [
+            const Icon(Icons.lock_rounded, color: _neonYellow, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text('開啟第 $slotNumber 格好友位',
+                  style: const TextStyle(
                       color: Colors.white,
-                      fontSize: 13,
-                      height: 1.45,
-                      fontWeight: _thinWeight),
-                ),
-                if (showSlotRuleDetail) ...[
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0C1018),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                          color: _neonYellow.withValues(alpha: 0.35)),
-                    ),
-                    child: const Text(
-                      '開啟這個好友格位後，你會多出 1 個可使用 30 天的專屬好友格。如果之後格位效期先到了，但格子裡這位好友的 30 天效期還沒結束，格位會先轉為「封鎖狀態」（不能再收新朋友補位），不過這位好友依然會留在你的名單裡，直到他的好友效期正式到期為止。',
-                      style: TextStyle(
-                          color: Colors.white70,
-                          fontSize: 11.5,
-                          height: 1.5,
-                          fontWeight: _thinWeight),
-                    ),
-                  ),
-                ],
-              ],
+                      fontSize: 15,
+                      fontWeight: _thinWeight)),
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('取消',
-                    style:
-                        TextStyle(color: Colors.white54, fontWeight: _thinWeight)),
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF282810),
-                  side: const BorderSide(color: _neonYellow),
-                ),
-                onPressed: () async {
-                  if (_isUnlockingSlot || _isDisposed) return;
-                  _isUnlockingSlot = true;
-                  Navigator.pop(dialogContext);
-                  final int prevDays = _shared.monthlyCardDays;
-                  final bool prevActive = _shared.isMonthlyCardActive;
-                  final monthlyAsset = _shared.findAssetByTitle('搭子月卡');
-                  final int prevSelf = (monthlyAsset?['self'] as int?) ?? 0;
-                  final int prevGifted = (monthlyAsset?['gifted'] as int?) ?? 0;
-                  try {
-                    if (!_shared.consumeCardForSelfUse('搭子月卡', quantity: 1)) {
-                      _notifyTech('月卡庫存不足', accentColor: _neonYellow);
-                      return;
-                    }
-                    _shared.setPaidFriendSlotUnlocked(paidIndex, true);
-                    if (isFirstPaidCard) {
-                      _shared.isMonthlyCardActive = true;
-                      _shared.monthlyCardDays += 30;
-                    }
-                    await _shared.syncGiftCountsToSupabase();
-                    await _shared.syncPaidFriendSlotsToSupabase();
-                    if (!_isDisposed && mounted) {
-                      setState(() {});
-                      _notifyTech(
-                        isFirstPaidCard
-                            ? '已開啟第$slotNumber格+月卡'
-                            : '已開啟第$slotNumber格好友位',
-                        accentColor: _neonYellow,
-                      );
-                    }
-                  } catch (e) {
-                    debugPrint('❌ 開啟好友格同步失敗，還原狀態: $e');
-                    if (monthlyAsset != null) {
-                      monthlyAsset['self'] = prevSelf;
-                      monthlyAsset['gifted'] = prevGifted;
-                    }
-                    _shared.setPaidFriendSlotUnlocked(paidIndex, false);
-                    _shared.monthlyCardDays = prevDays;
-                    _shared.isMonthlyCardActive = prevActive;
-                    if (!_isDisposed && mounted) {
-                      setState(() {});
-                      _notifyTech('同步失敗已還原', accentColor: _neonYellow);
-                    }
-                  } finally {
-                    _isUnlockingSlot = false;
-                  }
-                },
-                child: const Text('用月卡開啟',
-                    style:
-                        TextStyle(color: _neonYellow, fontWeight: _thinWeight)),
-              ),
-            ],
-          );
-        },
+          ],
+        ),
+        content: Text(
+          '確定要消耗 $_friendSlotCostPoints 點數開啟第 $slotNumber 格好友位嗎？\n目前點數餘額：${_shared.pointsBalance} 點',
+          style: const TextStyle(
+              color: Colors.white70,
+              fontSize: 13,
+              height: 1.45,
+              fontWeight: _thinWeight),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('取消',
+                style:
+                    TextStyle(color: Colors.white54, fontWeight: _thinWeight)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _neonYellow,
+            ),
+            onPressed: () async {
+              if (_isUnlockingSlot || _isDisposed) return;
+              if (_shared.pointsBalance < _friendSlotCostPoints) {
+                Navigator.pop(dialogContext);
+                _notifyTech(
+                  '點數不足 $_friendSlotCostPoints 點',
+                  accentColor: const Color(0xFFFF4B72),
+                );
+                return;
+              }
+              _isUnlockingSlot = true;
+              Navigator.pop(dialogContext);
+              final int prevPoints = _shared.pointsBalance;
+              try {
+                _shared.pointsBalance -= _friendSlotCostPoints;
+                _shared.setPaidFriendSlotUnlocked(paidIndex, true);
+                await _syncMembershipAndPointsToSupabase();
+                await _shared.syncPaidFriendSlotsToSupabase();
+                await _insertFriendPurchaseRecord(
+                  itemId: 'friend_slot_$slotNumber',
+                  itemName: '專屬好友格 #$slotNumber',
+                  pointsCost: _friendSlotCostPoints,
+                );
+                if (!_isDisposed && mounted) {
+                  setState(() {});
+                  _notifyTech(
+                    '已扣 $_friendSlotCostPoints 點開啟第$slotNumber格',
+                    accentColor: _neonYellow,
+                  );
+                }
+              } catch (e) {
+                debugPrint('❌ 開啟好友格同步失敗，還原狀態: $e');
+                _shared.pointsBalance = prevPoints;
+                _shared.setPaidFriendSlotUnlocked(paidIndex, false);
+                if (!_isDisposed && mounted) {
+                  setState(() {});
+                  _notifyTech('同步失敗已還原', accentColor: _neonYellow);
+                }
+              } finally {
+                _isUnlockingSlot = false;
+              }
+            },
+            child: const Text('消耗 38 點開啟',
+                style:
+                    TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+          ),
+        ],
       ),
     );
   }
@@ -1485,7 +1310,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
     final filteredExitedGroups = _filterPeopleByKeyword(_exitedGroupsList);
     final int followingLimit = _currentFollowingLimit;
     final int friendCapacity = _currentFriendCapacity;
-
     const categoryButtons = [
       ('🌸', '群組'),
       ('⬇️', '被申請'),
@@ -1496,7 +1320,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
       ('🗑️', '已刪除'),
       ('🚪', '已退出群組'),
     ];
-
     return DefaultTextStyle.merge(
       style: const TextStyle(fontWeight: _thinWeight),
       child: Scaffold(
@@ -1670,16 +1493,14 @@ class _FriendsListScreenState extends State<FriendsListScreen>
                       sectionKey: 'received',
                       titleIcon: '⬇️',
                       title: '被申請',
-                      countText: '${filteredReceived.length} 人 · 48h退禮',
+                      countText: '${filteredReceived.length} 人',
                       totalItemCount: filteredReceived.length,
-                      showThresholdButton: true,
                       child: _buildFiveColumnPeopleRow(
                         context,
                         filteredReceived,
                         sectionKey: 'received',
                         relation: 'received',
                         showChatBadge: false,
-                        showExpireTag: true,
                         showAcceptRejectActions: true,
                       ),
                     ),
@@ -1700,7 +1521,7 @@ class _FriendsListScreenState extends State<FriendsListScreen>
                       sectionKey: 'applied',
                       titleIcon: '⬆️',
                       title: '已申請',
-                      countText: '${filteredApplied.length} 人 · 48h退禮',
+                      countText: '${filteredApplied.length} 人',
                       totalItemCount: filteredApplied.length,
                       child: _buildFiveColumnPeopleRow(
                         context,
@@ -1708,7 +1529,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
                         sectionKey: 'applied',
                         relation: 'applied',
                         showChatBadge: false,
-                        showExpireTag: true,
                         showWithdrawAction: true,
                       ),
                     ),
@@ -1792,7 +1612,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
     required String countText,
     required int totalItemCount,
     Color titleColor = _neonBlue,
-    bool showThresholdButton = false,
     required Widget child,
   }) {
     final bool hasExtraItems = _supportsExtraCollapse(sectionKey) &&
@@ -1817,27 +1636,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
                       color: titleColor,
                       fontSize: 15.5,
                       fontWeight: _thinWeight)),
-              if (showThresholdButton) ...[
-                const SizedBox(width: 8),
-                GestureDetector(
-                  onTap: _showApplicationThresholdDialog,
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF102433),
-                      borderRadius: BorderRadius.circular(8),
-                      border:
-                          Border.all(color: _neonBlue.withValues(alpha: 0.6)),
-                    ),
-                    child: Text('門檻: $_applicationThresholdGift',
-                        style: const TextStyle(
-                            color: _neonYellow,
-                            fontSize: 10,
-                            fontWeight: _thinWeight)),
-                  ),
-                ),
-              ],
               const Spacer(),
               Text(countText,
                   style: const TextStyle(
@@ -2053,7 +1851,7 @@ class _FriendsListScreenState extends State<FriendsListScreen>
                                     Text(
                                       unlocked
                                           ? (hasFriend ? fName : '已開啟')
-                                          : '月卡 #$slotNumber',
+                                          : '38點解鎖 #$slotNumber',
                                       style: TextStyle(
                                           color: unlocked
                                               ? Colors.white
@@ -2075,7 +1873,7 @@ class _FriendsListScreenState extends State<FriendsListScreen>
                 Text(
                   hasFriend
                       ? fName
-                      : (unlocked ? '格 #$slotNumber' : '封鎖中'),
+                      : (unlocked ? '格 #$slotNumber' : '38點未開'),
                   style: TextStyle(
                       color: hasFriend
                           ? Colors.white
@@ -2113,7 +1911,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
     required String sectionKey,
     required String relation,
     required bool showChatBadge,
-    bool showExpireTag = false,
     bool showAcceptRejectActions = false,
     bool showWithdrawAction = false,
   }) {
@@ -2149,8 +1946,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
               final String uid = (friend['id'] ?? '').toString().trim();
               final String name = _resolveDisplayNameForUid(uid,
                   fallbackName: (friend['name'] ?? '').toString());
-              final String expireText =
-                  showExpireTag ? _formatRemaining48hText(friend) : '';
               return Expanded(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 3),
@@ -2195,18 +1990,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
                           overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.center,
                         ),
-                        if (expireText.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            expireText,
-                            style: const TextStyle(
-                                color: _neonYellow,
-                                fontSize: 8.5,
-                                fontWeight: _thinWeight),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
                         if (showAcceptRejectActions) ...[
                           const SizedBox(height: 5),
                           Row(
@@ -2423,6 +2206,7 @@ class _CategoryFlashPillButton extends StatefulWidget {
   final String label;
   final bool isSelected;
   final VoidCallback onTap;
+
   const _CategoryFlashPillButton({
     required this.index,
     required this.emoji,
@@ -2430,6 +2214,7 @@ class _CategoryFlashPillButton extends StatefulWidget {
     required this.isSelected,
     required this.onTap,
   });
+
   @override
   State<_CategoryFlashPillButton> createState() =>
       _CategoryFlashPillButtonState();

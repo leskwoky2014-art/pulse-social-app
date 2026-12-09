@@ -33,10 +33,11 @@ class _SquareScreenState extends State<SquareScreen>
   final PageController _pageController = PageController();
   final String _searchKeyword = '';
   String? _selectedHashtag;
+
   int _lastPageIndex = 0;
   bool _hasJumpedToLastReadOnEntry = false;
-
   final Map _authorProfiles = {};
+
   final Map<int, VideoPlayerController> _feedVideoControllers = {};
   final Map<int, bool> _initializingIndices = {};
   int _activeFeedVideoIndex = 0;
@@ -44,10 +45,10 @@ class _SquareScreenState extends State<SquareScreen>
   bool _isManuallyPaused = false;
   bool _isOnSquareTab = true;
   String _lastSyncedUid = '';
+
   bool _isLoading = true;
   bool _isLoadingCloudPosts = false;
   bool _isDisposed = false;
-
   final Set<String> _reportedPostIds = {};
   final List _allPosts = [];
   List _cachedDisplayPosts = [];
@@ -309,7 +310,7 @@ class _SquareScreenState extends State<SquareScreen>
     if (ctrl == null || !ctrl.value.isInitialized) return;
     try {
       setState(() {
-        if (ctrl.value.isPlaying) {
+        if (!_isManuallyPaused) {
           ctrl.pause();
           ctrl.setVolume(0.0);
           _isManuallyPaused = true;
@@ -369,6 +370,7 @@ class _SquareScreenState extends State<SquareScreen>
       _activeFeedVideoUrl = '';
       return;
     }
+    _isManuallyPaused = false;
     if (_activeFeedVideoIndex == index &&
         _activeFeedVideoUrl == mediaPath &&
         (_initializingIndices[index] == true ||
@@ -379,7 +381,7 @@ class _SquareScreenState extends State<SquareScreen>
           if (!_isOnSquareTab || !_shared.isSquareActive) {
             existing.setVolume(0.0);
             existing.pause();
-          } else if (!_isManuallyPaused) {
+          } else {
             existing.setVolume(1.0);
             if (!existing.value.isPlaying) {
               existing.play().catchError((_) {});
@@ -405,7 +407,6 @@ class _SquareScreenState extends State<SquareScreen>
       }
     }
     _activeFeedVideoUrl = mediaPath;
-    _isManuallyPaused = false;
     if (!_feedVideoControllers.containsKey(index)) {
       if (_initializingIndices[index] == true) return;
       _initializingIndices[index] = true;
@@ -1370,6 +1371,7 @@ class _SquareScreenState extends State<SquareScreen>
         if (!ad && vip) return 2;
         return 1;
       }
+
       final sa = score(ma);
       final sb = score(mb);
       if (sa != sb) return sb.compareTo(sa);
@@ -1424,26 +1426,6 @@ class _SquareScreenState extends State<SquareScreen>
     );
   }
 
-  Future<void> _sendGiftOptimistic(
-    BuildContext context,
-    String authorName,
-    String giftName,
-    int currentSelfCount,
-  ) async {
-    if (!await _ensureLoggedIn('請先登入或註冊以送禮')) return;
-    if (_isDisposed || !mounted) return;
-    final bool ok = _shared.consumeSelfCardForGift(giftName, quantity: 1);
-    if (!ok) {
-      _shared.showTechBanner('自充庫存不足', accentColor: _neonRed);
-      return;
-    }
-    await _shared.syncGiftCountsToSupabase();
-    if (!mounted || _isDisposed) return;
-    setState(() {});
-    Navigator.pop(context);
-    _shared.showTechBanner('已贈送1張$giftName', accentColor: _neonCyan);
-  }
-
   void _markAsReadOnScrollDown(String id) {
     if (id.trim().isEmpty) return;
     _shared.markSquarePostRead(id);
@@ -1454,26 +1436,6 @@ class _SquareScreenState extends State<SquareScreen>
         break;
       }
     }
-  }
-
-  Widget _buildGiftCardThumbnail(String imagePath, String emoji) {
-    return Container(
-      width: 44,
-      height: 44,
-      decoration: BoxDecoration(
-        color: Colors.black38,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: _neonCyan.withValues(alpha: 0.35)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Image.asset(
-        imagePath,
-        fit: BoxFit.cover,
-        gaplessPlayback: true,
-        errorBuilder: (context, error, stackTrace) =>
-            Center(child: Text(emoji, style: const TextStyle(fontSize: 22))),
-      ),
-    );
   }
 
   Widget _buildVideoAuthorAvatarButton(Map post) {
@@ -1579,8 +1541,7 @@ class _SquareScreenState extends State<SquareScreen>
     final bool videoReady = videoController != null &&
         videoController.value.isInitialized &&
         !videoController.value.hasError;
-    final bool isVideoPaused =
-        videoReady && (!videoController.value.isPlaying || _isManuallyPaused);
+    final bool showPauseOverlay = videoReady && _isManuallyPaused;
     return RepaintBoundary(
       child: Stack(
         fit: StackFit.expand,
@@ -1619,7 +1580,7 @@ class _SquareScreenState extends State<SquareScreen>
                 size: 80,
               ),
             ),
-          if (isVideoPaused)
+          if (showPauseOverlay)
             Center(
               child: IgnorePointer(
                 child: Container(
@@ -1835,21 +1796,6 @@ class _SquareScreenState extends State<SquareScreen>
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    _buildSideActionButton(
-                                      icon: Icons.card_giftcard,
-                                      label: '送禮',
-                                      color: _neonCyan,
-                                      onTap: () async {
-                                        if (!await _ensureLoggedIn(
-                                            '請先登入或註冊以送禮')) {
-                                          return;
-                                        }
-                                        if (_isDisposed || !mounted) return;
-                                        _showGiftSelectionDialog(
-                                            context, displayName);
-                                      },
-                                    ),
-                                    const SizedBox(height: 12),
                                     _buildSideActionButton(
                                       icon: post['isLiked'] == true
                                           ? Icons.favorite
@@ -2161,128 +2107,6 @@ class _SquareScreenState extends State<SquareScreen>
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  void _showGiftSelectionDialog(BuildContext context, String authorName) {
-    final availableGifts = [];
-    for (var item in _shared.giftAssets) {
-      final m = item as Map;
-      final int selfCount = (m['self'] as int?) ?? 0;
-      if (selfCount > 0) {
-        availableGifts.add({
-          'name': m['title'].toString(),
-          'image': m['image'].toString(),
-          'emoji': m['emoji'].toString(),
-          'selfCount': selfCount,
-        });
-      }
-    }
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF0E1622),
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '向 @$authorName 尊榮送禮（自充可用）',
-                style: const TextStyle(
-                    color: _neonCyan,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 10),
-              availableGifts.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 20),
-                      child: Center(
-                        child: Text(
-                          '您的倉庫中目前沒有可贈送的自充禮物卡！',
-                          style: TextStyle(
-                              color: _neonCyan.withValues(alpha: 0.7),
-                              fontSize: 12),
-                        ),
-                      ),
-                    )
-                  : ConstrainedBox(
-                      constraints: BoxConstraints(
-                          maxHeight: MediaQuery.of(context).size.height * 0.36),
-                      child: ListView.separated(
-                        shrinkWrap: true,
-                        itemCount: availableGifts.length,
-                        separatorBuilder: (context, index) => Divider(
-                            color: _neonCyan.withValues(alpha: 0.15),
-                            height: 1),
-                        itemBuilder: (context, index) {
-                          final gift = availableGifts[index] as Map;
-                          final String giftName = gift['name'].toString();
-                          final String giftImage = gift['image'].toString();
-                          final String giftEmoji = gift['emoji'].toString();
-                          final int giftCount =
-                              (gift['selfCount'] as int?) ?? 0;
-                          return ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                                vertical: 4, horizontal: 4),
-                            leading:
-                                _buildGiftCardThumbnail(giftImage, giftEmoji),
-                            title: Text(
-                              giftName,
-                              style: const TextStyle(
-                                  color: _neonCyan,
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.bold),
-                            ),
-                            subtitle: Text(
-                              '自充剩餘可用數量: $giftCount',
-                              style: TextStyle(
-                                  color: _neonCyan.withValues(alpha: 0.7),
-                                  fontSize: 11),
-                            ),
-                            trailing: ElevatedButton(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF0A2535),
-                                side: const BorderSide(color: _neonCyan),
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 14, vertical: 6),
-                                shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(18)),
-                              ),
-                              onPressed: () => _sendGiftOptimistic(
-                                  sheetContext, authorName, giftName, giftCount),
-                              child: const Text(
-                                '贈送',
-                                style: TextStyle(
-                                    color: _neonCyan,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-              const SizedBox(height: 4),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: () => Navigator.pop(sheetContext),
-                  child: Text('關閉',
-                      style: TextStyle(
-                          color: _neonCyan.withValues(alpha: 0.7),
-                          fontSize: 12)),
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }

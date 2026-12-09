@@ -16,9 +16,11 @@ class ProfileActivityInterestsTabsSection extends StatelessWidget {
   static const Color _neonBlue = Color(0xFF00E5FF);
   static const Color _neonYellow = Color(0xFFFFF01F);
   static const FontWeight _thinWeight = FontWeight.w300;
+
   final TabController tabController;
   final Color primaryColor;
   final Color cardBg;
+
   // 近期活動資料
   final String recentEventTitle;
   final String recentEventTime;
@@ -26,15 +28,19 @@ class ProfileActivityInterestsTabsSection extends StatelessWidget {
   final String recentEventHostImage;
   final String recentEventPromoTitle;
   final String recentEventSubIcon;
+
   // 多筆近期活動清單
   final List recentEventsList;
+
   // 四大 Tab 專屬資料清單
   final List ownPostsList;
   final List activityVideosList;
   final List bookmarkedVideosList;
   final List likedPostsList;
+
   // 愛好標籤清單
   final List interestCategories;
+
   // 隱私控制與好友解鎖狀態
   final bool showActivityRecord;
   final bool showInterestTags;
@@ -642,16 +648,16 @@ class ProfileActivityInterestsTabsSection extends StatelessWidget {
   }
 
   Widget _buildHostImage(String imageSource) {
-    if (imageSource.isEmpty) {
+    final String clean = imageSource.trim();
+    if (clean.isEmpty) {
       return const Icon(Icons.image, color: Colors.white38, size: 22);
     }
-    if (imageSource.startsWith('http://') ||
-        imageSource.startsWith('https://')) {
+    if (clean.startsWith('http://') || clean.startsWith('https://')) {
       return CachedNetworkImage(
-        imageUrl: imageSource,
+        imageUrl: clean,
         fit: BoxFit.cover,
         memCacheWidth: 220,
-        memCacheHeight: 160,
+        memCacheHeight: 220,
         fadeInDuration: Duration.zero,
         fadeOutDuration: Duration.zero,
         placeholder: (context, url) => const Center(
@@ -669,7 +675,7 @@ class ProfileActivityInterestsTabsSection extends StatelessWidget {
       );
     }
     return Image.asset(
-      imageSource,
+      clean,
       fit: BoxFit.cover,
       errorBuilder: (context, error, stackTrace) =>
           const Icon(Icons.image, color: Colors.white38, size: 22),
@@ -694,16 +700,18 @@ class ProfileActivityInterestsTabsSection extends StatelessWidget {
       children: [
         GestureDetector(
           onTap: () => _openEventDetail(context, eventItem: rawItem),
-          child: Container(
-            width: 72,
-            height: 52,
-            decoration: BoxDecoration(
-              color: Colors.grey.shade900,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: _neonBlue.withValues(alpha: 0.25)),
+          child: SizedBox(
+            width: 64,
+            height: 56,
+            child: Container(
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: Colors.grey.shade900,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: _neonBlue.withValues(alpha: 0.25)),
+              ),
+              child: _buildHostImage(hostImage),
             ),
-            clipBehavior: Clip.antiAlias,
-            child: _buildHostImage(hostImage),
           ),
         ),
         const SizedBox(width: 10),

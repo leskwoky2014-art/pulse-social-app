@@ -6,7 +6,6 @@ import 'package:lottie/lottie.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
 import 'app_shared_state.dart';
-import 'chat_gift_video_overlay.dart';
 import 'chat_input_panel.dart';
 import 'group_detail_screen.dart';
 import 'other_user_profile_screen.dart';
@@ -20,6 +19,7 @@ class ChatDetailScreen extends StatefulWidget {
   final bool isDismissed;
   final String backgroundTheme;
   final String myNickname;
+
   const ChatDetailScreen({
     super.key,
     this.groupId,
@@ -30,14 +30,17 @@ class ChatDetailScreen extends StatefulWidget {
     this.backgroundTheme = '預設暗黑',
     this.myNickname = '茶花 🤍',
   });
+
   @override
   State<ChatDetailScreen> createState() => _ChatDetailScreenState();
 }
 
 class _ChatDetailScreenState extends State<ChatDetailScreen>
     with SingleTickerProviderStateMixin {
-  static final Set<String> _globalPlayedGiftKeys = <String>{};
   static final Set<String> _globalPlayedStickerKeys = <String>{};
+  static final Set<String> _sessionUnlockedEmojiPacks = <String>{'neon_main'};
+  static String? _lastUnlockedUid;
+
   static const Color _pureBlack = Colors.black;
   static const Color _panelDark = Color(0xFF101622);
   static const Color _neonCyan = Color(0xFF00E5FF);
@@ -49,12 +52,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   static const Color _bubbleWhiteText = Colors.white;
   static const Color _bubbleSubWhiteText = Colors.white70;
   static const FontWeight _thinWeight = FontWeight.w300;
+
   final AppSharedState _shared = AppSharedState.instance;
   final SupabaseClient _supabase = Supabase.instance.client;
   final TextEditingController _textController = TextEditingController();
   final ScrollController _chatScrollController = ScrollController();
   late final AnimationController _hudScanController;
+
   String get _currentUserId => _shared.resolveActiveUserIdentity().trim();
+
   bool _isDisposed = false;
   bool _isGroupDismissed = false;
   bool _isPanelOpen = false;
@@ -65,14 +71,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   bool _isRemind = true;
   late String _activeTheme;
   String _chatSearchFilter = '';
+
   String? _activeFullScreenLottiePath;
   bool _isPlayingFullScreenSticker = false;
   Timer? _stickerFallbackTimer;
 
-  // 圓形置中大表情包短片播放狀態
+  // 接近全畫面 70% 不透明度大表情包短片播放狀態
   VideoPlayerController? _stickerVideoController;
   String? _activeStickerVideoPath;
-  String? _activeStickerFallbackImage;
   String _activeStickerLabel = '';
   bool _isPlayingStickerVideo = false;
   bool _stickerVideoReady = false;
@@ -81,100 +87,105 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   final Set<String> _typingPeerNames = <String>{};
   Timer? _typingStopTimer;
   bool _amTyping = false;
-  final List _giftVideoQueue = [];
-  Map _activeGiftVideoOverlay = {};
-  bool _isPlayingGiftVideo = false;
-  bool _isSendingGift = false;
+
   Map _targetUserProfile = {};
   Map _myUserProfile = {};
   final Map _groupMemberProfiles = {};
   List _realGroupRecipients = [];
   RealtimeChannel? _chatChannel;
-  static const List<String> _fallbackGroupRecipients = [
-    '發財',
-    '小小',
-    'Roy',
-    'Maggie',
-    '陈总',
-    'Czy',
-    'Hebe',
-    'C霖',
-  ];
-  static const List _giftCards = [
-    {
-      'id': 'monthly_card',
-      'assetTitle': 'PULSE月卡',
-      'name': 'PULSE月卡',
-      'emoji': '🎫',
-      'image': 'assets/images/gift/monthly_card.png',
-      'video': 'assets/images/gift/monthly_card.mp4',
-      'pts': '199分',
-    },
-    {
-      'id': 'ad_promotion_card',
-      'assetTitle': '廣告卡',
-      'name': '廣告卡',
-      'emoji': '🚀',
-      'image': 'assets/images/gift/ad_promotion_card.png',
-      'video': 'assets/images/gift/ad_promotion_card.mp4',
-      'pts': '299分',
-    },
-    {
-      'id': 'milk_tea_card',
-      'assetTitle': '奶茶卡',
-      'name': '奶茶',
-      'emoji': '🧋',
-      'image': 'assets/images/gift/milk_tea_card.png',
-      'video': 'assets/images/gift/milk_tea_card.mp4',
-      'pts': '58分',
-    },
-    {
-      'id': 'delivery_card',
-      'assetTitle': '外賣卡',
-      'name': '外賣',
-      'emoji': '🛵',
-      'image': 'assets/images/gift/delivery_card.png',
-      'video': 'assets/images/gift/delivery_card.mp4',
-      'pts': '88分',
-    },
-    {
-      'id': 'luxury_watch_card',
-      'assetTitle': '名錶卡',
-      'name': '名錶',
-      'emoji': '⌚',
-      'image': 'assets/images/gift/luxury_watch_card.png',
-      'video': 'assets/images/gift/luxury_watch_card.mp4',
-      'pts': '1888分',
-    },
-    {
-      'id': 'supercar_card',
-      'assetTitle': '超跑卡',
-      'name': '跑車',
-      'emoji': '🏎️',
-      'image': 'assets/images/gift/supercar_card.png',
-      'video': 'assets/images/gift/supercar_card.mp4',
-      'pts': '5200分',
-    },
-    {
-      'id': 'handbag_card',
-      'assetTitle': '手袋卡',
-      'name': '手袋',
-      'emoji': '👜',
-      'image': 'assets/images/gift/handbag_card.png',
-      'video': 'assets/images/gift/handbag_card.mp4',
-      'pts': '2888分',
-    },
-  ];
-  static const List<String> _emojiList = [
+
+  static const _emojiList = [
     '😀', '😃', '😄', '😁', '😆', '😅', '🤣', '😂',
     '😊', '😇', '🙂', '🙃', '😉', '😌', '😍', '🥰',
     '😘', '😗', '😙', '😚', '😋', '😛', '😝', '😜',
     '🤪', '🤨', '🧐', '🤓', '😎', '🤩', '🥳', '😏',
     '😒', '😞', '😔', '😟', '😕', '🙁', '☹️', '😣',
     '🍸', '🍷', '🥂', '🥃', '🍾', '🍻', '🔥', '💖',
-    '✨', '🌸', '🌹', '🌙', '⭐', '🎵', '🎶', '🎁',
+    '✨', '🌸', '🌹', '🌙', '⭐', '🎵', '🎶',
   ];
-  static const List _customStickers = [
+
+  static const _dollEmojiSpecs = [
+    {'num': '01', 'file': 'doll_01_hello', 'label': '你好呀'},
+    {'num': '02', 'file': 'doll_02_morning', 'label': '早晨'},
+    {'num': '03', 'file': 'doll_03_got_it', 'label': '收到'},
+    {'num': '04', 'file': 'doll_04_ok', 'label': 'OK呀'},
+    {'num': '05', 'file': 'doll_05_wait', 'label': '等陣先'},
+    {'num': '06', 'file': 'doll_06_coming', 'label': '就到喇'},
+    {'num': '07', 'file': 'doll_07_thanks', 'label': '多謝晒'},
+    {'num': '08', 'file': 'doll_08_sorry', 'label': '對唔住'},
+    {'num': '09', 'file': 'doll_09_lol', 'label': '笑死我'},
+    {'num': '10', 'file': 'doll_10_sigh', 'label': '唉...'},
+    {'num': '11', 'file': 'doll_11_tired', 'label': '攰到爆'},
+    {'num': '12', 'file': 'doll_12_goodnight', 'label': '早唞'},
+    {'num': '13', 'file': 'doll_13_awesome', 'label': '好犀利'},
+    {'num': '14', 'file': 'doll_14_grats', 'label': '恭喜晒'},
+    {'num': '15', 'file': 'doll_15_fighting', 'label': '加油呀'},
+    {'num': '16', 'file': 'doll_16_clap', 'label': '俾個掌聲'},
+    {'num': '17', 'file': 'doll_17_really', 'label': '真㗎？'},
+    {'num': '18', 'file': 'doll_18_what', 'label': '咩意思？'},
+    {'num': '19', 'file': 'doll_19_watching', 'label': '我睇緊'},
+    {'num': '20', 'file': 'doll_20_crazy', 'label': '黐線㗎咩'},
+    {'num': '21', 'file': 'doll_21_rofl', 'label': '笑到碌地'},
+    {'num': '22', 'file': 'doll_22_whatever', 'label': '冇所謂'},
+    {'num': '23', 'file': 'doll_23_photo', 'label': '影張相'},
+    {'num': '24', 'file': 'doll_24_eat', 'label': '開餐喇'},
+    {'num': '25', 'file': 'doll_25_here', 'label': '係唔係到？'},
+    {'num': '26', 'file': 'doll_26_nice_meet', 'label': '好高興識你'},
+    {'num': '27', 'file': 'doll_27_want_know', 'label': '想識你呀'},
+    {'num': '28', 'file': 'doll_28_hangout', 'label': '約唔約？'},
+    {'num': '29', 'file': 'doll_29_cute', 'label': '你好得意'},
+    {'num': '30', 'file': 'doll_30_crush', 'label': '有d心動♥'},
+    {'num': '31', 'file': 'doll_31_shy', 'label': '怕醜呀'},
+    {'num': '32', 'file': 'doll_32_miss_you', 'label': '掛住你'},
+    {'num': '33', 'file': 'doll_33_angry', 'label': '嬲陣吖'},
+    {'num': '34', 'file': 'doll_34_hug', 'label': '抱一抱'},
+    {'num': '35', 'file': 'doll_35_kiss', 'label': '錫啖先'},
+    {'num': '36', 'file': 'doll_36_see_tomorrow', 'label': '聽日見'},
+  ];
+
+  static final _neonMainEmojiPack = List.generate(
+    32,
+    (index) {
+      final String numStr = (index + 1).toString().padLeft(2, '0');
+      return {
+        'id': 'neon_$numStr',
+        'packId': 'neon_main',
+        'name': '霓虹表情-$numStr',
+        'image': 'assets/images/emjio/GG/ne-$numStr.png',
+      };
+    },
+  );
+
+  static final _pureDollEmojiPack = _dollEmojiSpecs.map((spec) {
+    final String fileBase = spec['file']!;
+    final String label = spec['label']!;
+    return {
+      'id': 'pure_$fileBase',
+      'packId': 'doll_pure',
+      'name': label,
+      'image': 'assets/images/emjio/01-doll/$fileBase.png',
+    };
+  }).toList();
+
+  static final _textDollEmojiPack = _dollEmojiSpecs.map((spec) {
+    final String numStr = spec['num']!;
+    final String fileBase = spec['file']!;
+    final String label = spec['label']!;
+    return {
+      'id': 'text_$fileBase',
+      'packId': 'doll_text',
+      'name': label,
+      'image': 'assets/images/emjio/02-doll_text/$numStr-gg.png',
+    };
+  }).toList();
+
+  static final _allMiniEmojiItems = [
+    ..._neonMainEmojiPack,
+    ..._pureDollEmojiPack,
+    ..._textDollEmojiPack,
+  ];
+
+  static const _customStickers = [
     {
       'id': 'almost',
       'emoji': '📞',
@@ -272,6 +283,108 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       'lottie': '',
     },
   ];
+
+  bool isMiniEmojiPackUnlocked(String packId) {
+    if (packId == 'neon_main') return true;
+    final String uid = _viewerCleanUid;
+    if (_lastUnlockedUid != uid) {
+      _lastUnlockedUid = uid;
+      _sessionUnlockedEmojiPacks
+        ..clear()
+        ..add('neon_main');
+    }
+    return _sessionUnlockedEmojiPacks.contains(packId);
+  }
+
+  Map _findMiniEmojiMetaByTextOrId(String rawText) {
+    final String clean = rawText.trim();
+    if (clean.isEmpty) return const {};
+    for (final item in _allMiniEmojiItems) {
+      if (item['id'] == clean ||
+          item['name'] == clean ||
+          item['image'] == clean) {
+        return item;
+      }
+    }
+    return const {};
+  }
+
+  List<InlineSpan> _buildMixedTextAndEmojiSpans(
+    String rawText, {
+    required TextStyle textStyle,
+  }) {
+    final RegExp tokenRegex = RegExp(r'\[emj:([^\]]+)\]');
+    final List<InlineSpan> spans = [];
+    int lastIndex = 0;
+
+    for (final match in tokenRegex.allMatches(rawText)) {
+      if (match.start > lastIndex) {
+        spans.add(TextSpan(
+          text: rawText.substring(lastIndex, match.start),
+          style: textStyle,
+        ));
+      }
+
+      final String tokenId = (match.group(1) ?? '').trim();
+      final Map meta = _findMiniEmojiMetaByTextOrId(tokenId);
+      final String imgPath = (meta['image'] ?? '').toString().trim();
+      final bool isTextDoll = tokenId.startsWith('text_');
+
+      if (imgPath.isNotEmpty) {
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Image.asset(
+                imgPath,
+                width: isTextDoll ? 58 : 34,
+                height: isTextDoll ? 34 : 34,
+                fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => Text(
+                  (meta['name'] ?? '').toString(),
+                  style: textStyle,
+                ),
+              ),
+            ),
+          ),
+        );
+      } else {
+        spans.add(TextSpan(text: match.group(0) ?? '', style: textStyle));
+      }
+
+      lastIndex = match.end;
+    }
+
+    if (lastIndex < rawText.length) {
+      spans.add(TextSpan(
+        text: rawText.substring(lastIndex),
+        style: textStyle,
+      ));
+    }
+
+    return spans;
+  }
+
+  void _insertTextAtCursor(String token) {
+    final TextEditingValue current = _textController.value;
+    final String text = current.text;
+    final int start = current.selection.start >= 0
+        ? current.selection.start.clamp(0, text.length)
+        : text.length;
+    final int end = current.selection.end >= 0
+        ? current.selection.end.clamp(0, text.length)
+        : text.length;
+    final String nextText = text.replaceRange(start, end, token);
+    final int nextCursor = start + token.length;
+    setState(() {
+      _textController.value = TextEditingValue(
+        text: nextText,
+        selection: TextSelection.collapsed(offset: nextCursor),
+      );
+    });
+    _onUserTypingInput(nextText);
+  }
 
   String _cleanUidOnly(String input) {
     String s = input.trim();
@@ -503,7 +616,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           _realGroupRecipients = parsed;
         });
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('❌ [_loadRealGroupMembersFromSupabase] 錯誤: $e');
+    }
   }
 
   String _resolvedPeerUidForModeration() {
@@ -654,7 +769,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         await _supabase
             .from('chat_messages')
             .update({'read_by': readers}).eq('id', mid);
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('❌ [_markVisibleIncomingMessagesAsRead] 錯誤: $e');
+      }
     }
   }
 
@@ -892,29 +1009,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     if (mid.isEmpty || !_containsMessageId(mid)) _roomMessages.add(msg);
   }
 
-  Map _findGiftMetaByNameOrText(String giftName, String msgText) {
-    final String combined = '$giftName $msgText';
-    for (final raw in _giftCards) {
-      final Map g = raw as Map;
-      final String gName = (g['name'] ?? '').toString();
-      final String gAssetTitle = (g['assetTitle'] ?? '').toString();
-      if ((gName.isNotEmpty && combined.contains(gName)) ||
-          (gAssetTitle.isNotEmpty && combined.contains(gAssetTitle))) {
-        return g;
-      }
-    }
-    return {
-      'emoji': '🎁',
-      'name': giftName.isNotEmpty ? giftName : '禮物卡',
-      'image': '',
-      'video': '',
-    };
-  }
-
   Map _findStickerMetaByNameOrText(String rawText) {
     final String clean = rawText.trim();
-    for (final raw in _customStickers) {
-      final Map s = raw as Map;
+    for (final s in _customStickers) {
       final String sName = (s['name'] ?? '').toString();
       final String sEmoji = (s['emoji'] ?? '').toString();
       if ((sName.isNotEmpty && clean.contains(sName)) ||
@@ -925,20 +1022,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     return const {};
   }
 
-  bool _isGiftMessage(Map msg) =>
-      (msg['type'] ?? msg['msg_type'] ?? '').toString().trim() == 'gift';
-
-  String _formatCleanGiftLabel(String giftName, String rawText) {
-    final String cleanGift =
-        giftName.trim().isNotEmpty ? giftName.trim() : '禮物';
-    final String trimmed = rawText.trim();
-    if (trimmed.isNotEmpty) {
-      return trimmed.startsWith('送出了') ? trimmed : '送出了$trimmed';
-    }
-    return '送出了$cleanGift';
-  }
-
-  void _normalizeGiftFieldsOnMessages() {
+  void _normalizeMessages() {
     for (final m in _roomMessages) {
       if (m is! Map) continue;
       final String sId =
@@ -958,40 +1042,27 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         m['readBy'] = _extractReadByUids(m);
       }
       final String rawText = (m['text'] ?? m['message'] ?? '').toString();
-      if (_isGiftMessage(m)) {
-        m['type'] = 'gift';
-        final String rawGiftName =
-            (m['giftName'] ?? m['gift_name'] ?? '').toString();
-        final Map meta = _findGiftMetaByNameOrText(rawGiftName, rawText);
-        final String resolvedName = rawGiftName.trim().isNotEmpty
-            ? rawGiftName.trim()
-            : (meta['name'] ?? '禮物卡').toString();
-        m['giftName'] = resolvedName;
-        if ((m['giftEmoji'] ?? '').toString().trim().isEmpty) {
-          m['giftEmoji'] = (meta['emoji'] ?? '🎁').toString();
-        }
-        if ((m['giftImage'] ?? '').toString().trim().isEmpty) {
-          m['giftImage'] = (meta['image'] ?? '').toString();
-        }
-        if ((m['giftVideo'] ?? '').toString().trim().isEmpty) {
-          m['giftVideo'] = (meta['video'] ?? '').toString();
-        }
-        m['text'] = _formatCleanGiftLabel(resolvedName, rawText);
-      } else {
-        final currentType =
-            (m['type'] ?? m['msg_type'] ?? '').toString().trim();
-        if (currentType.isEmpty) m['type'] = 'text';
-        if (m['type'] == 'sticker' &&
-            (m['stickerImage'] ?? '').toString().trim().isEmpty) {
-          final Map sMeta = _findStickerMetaByNameOrText(rawText);
-          if (sMeta.isNotEmpty) {
-            m['stickerImage'] = (sMeta['image'] ?? '').toString();
-            m['stickerVideo'] = (sMeta['video'] ?? '').toString();
-            m['stickerLottie'] = (sMeta['lottie'] ?? '').toString();
-          }
-        }
-        m['text'] = rawText;
+      final currentType = (m['type'] ?? m['msg_type'] ?? '').toString().trim();
+      if (currentType.isEmpty) {
+        m['type'] = 'text';
       }
+      if (m['type'] == 'sticker' &&
+          (m['stickerImage'] ?? '').toString().trim().isEmpty) {
+        final Map sMeta = _findStickerMetaByNameOrText(rawText);
+        if (sMeta.isNotEmpty) {
+          m['stickerImage'] = (sMeta['image'] ?? '').toString();
+          m['stickerVideo'] = (sMeta['video'] ?? '').toString();
+          m['stickerLottie'] = (sMeta['lottie'] ?? '').toString();
+        }
+      }
+      if (m['type'] == 'mini_emoji' &&
+          (m['stickerImage'] ?? '').toString().trim().isEmpty) {
+        final Map eMeta = _findMiniEmojiMetaByTextOrId(rawText);
+        if (eMeta.isNotEmpty) {
+          m['stickerImage'] = (eMeta['image'] ?? '').toString();
+        }
+      }
+      m['text'] = rawText;
     }
   }
 
@@ -1090,7 +1161,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     Color iconColor = Colors.white54,
   }) {
     final String clean = avatarUrl.trim();
-    if (clean.isEmpty) {
+    final bool isValidUrl =
+        clean.startsWith('http://') || clean.startsWith('https://');
+    if (!isValidUrl) {
       return Icon(fallbackIcon, color: iconColor, size: iconSize);
     }
     return CachedNetworkImage(
@@ -1100,12 +1173,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       memCacheHeight: 120,
       fadeInDuration: Duration.zero,
       fadeOutDuration: Duration.zero,
-      placeholder: (context, url) => Container(
-        color: const Color(0xFF151C28),
-        alignment: Alignment.center,
-        child: Icon(fallbackIcon,
-            color: iconColor.withValues(alpha: 0.35), size: iconSize),
-      ),
+      placeholder: (context, url) =>
+          Icon(fallbackIcon, color: iconColor, size: iconSize),
       errorWidget: (context, url, error) =>
           Icon(fallbackIcon, color: iconColor, size: iconSize),
     );
@@ -1138,7 +1207,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       isGroup: widget.isGroup,
     );
     if (!mounted || _isDisposed) return;
-    _normalizeGiftFieldsOnMessages();
+    _normalizeMessages();
     if (widget.isGroup) {
       await _loadRealGroupMembersFromSupabase();
     }
@@ -1160,7 +1229,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
               _cleanUidOnly((row['senderId'] ?? '').toString()),
             if (_cleanUidOnly((row['recipientId'] ?? '').toString()).isNotEmpty)
               _cleanUidOnly((row['recipientId'] ?? '').toString()),
-            ..._extractReadByUids(row),
+            for (final r in _extractReadByUids(row)) r,
           ],
       };
       final missingUids = [
@@ -1174,8 +1243,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         final profilesRes = await _supabase
             .from('profiles')
             .select(
-                'id, nickname, avatar_url, dynamic_avatar_url, active_avatar_type, monthly_card_days, is_monthly_active')
+                'id, nickname, avatar_url, dynamic_avatar_url, active_avatar_type, monthly_card_days, is_monthly_active, unlocked_emoji_packs')
             .inFilter('id', missingUids);
+        debugPrint('✅ [Supabase profiles res] count=${profilesRes.length}');
         if (_isDisposed || !mounted) return;
         for (final p in profilesRes) {
           final String pid = _cleanUidOnly((p['id'] ?? '').toString());
@@ -1184,17 +1254,28 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           }
           if (pid.isNotEmpty && pid == uidA) {
             _myUserProfile = p;
+            _lastUnlockedUid = uidA;
+            final dynamic rawUnlocked = p['unlocked_emoji_packs'];
+            if (rawUnlocked is List) {
+              for (final item in rawUnlocked) {
+                final String cleanPack = item.toString().trim();
+                if (cleanPack.isNotEmpty) {
+                  _sessionUnlockedEmojiPacks.add(cleanPack);
+                }
+              }
+            }
           } else if (!widget.isGroup && pid.isNotEmpty && pid == uidB) {
             _targetUserProfile = p;
           }
         }
       }
-      _normalizeGiftFieldsOnMessages();
-    } catch (_) {}
+      _normalizeMessages();
+    } catch (e) {
+      debugPrint('❌ [Supabase profiles res 錯誤] $e');
+    }
     if (mounted && !_isDisposed) {
       setState(() {});
       _scrollToLatestMessage(animated: false);
-      _enqueueUnplayedGiftsFromMessages();
     }
   }
 
@@ -1251,22 +1332,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                       .trim();
               final String msgText =
                   (newRow['message'] ?? newRow['text'] ?? '').toString();
-              final String giftName =
-                  (newRow['gift_name'] ?? newRow['giftName'] ?? '').toString();
               final String recipientId =
                   (newRow['recipient_id'] ?? '').toString();
-              final bool isGift = rawType == 'gift';
-              final Map giftMeta = _findGiftMetaByNameOrText(giftName, msgText);
-              final String msgType =
-                  rawType.isNotEmpty ? rawType : (isGift ? 'gift' : 'text');
-              final String resolvedGiftName = isGift
-                  ? (giftName.trim().isNotEmpty
-                      ? giftName.trim()
-                      : (giftMeta['name'] ?? '禮物卡').toString())
-                  : '';
-              final String displayText = isGift
-                  ? _formatCleanGiftLabel(resolvedGiftName, msgText)
-                  : msgText;
+              final String msgType = rawType.isNotEmpty ? rawType : 'text';
               final String cleanS = _cleanUidOnly(sId);
               String senderNick = '';
               if (cleanS.isNotEmpty && _groupMemberProfiles[cleanS] is Map) {
@@ -1293,9 +1361,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 initialReadBy.add(_viewerCleanUid);
               }
               final Map sMeta = msgType == 'sticker'
-                  ? _findStickerMetaByNameOrText(displayText)
+                  ? _findStickerMetaByNameOrText(msgText)
                   : const {};
-              final String stickerImg = (sMeta['image'] ?? '').toString();
+              final Map miniMeta = msgType == 'mini_emoji'
+                  ? _findMiniEmojiMetaByTextOrId(msgText)
+                  : const {};
+              final String stickerImg = msgType == 'mini_emoji'
+                  ? (miniMeta['image'] ?? '').toString()
+                  : (sMeta['image'] ?? '').toString();
               final String stickerVid = (sMeta['video'] ?? '').toString();
               final String stickerLottie = (sMeta['lottie'] ?? '').toString();
               final incomingMsg = {
@@ -1305,16 +1378,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 'senderName': senderNick,
                 'recipientId': recipientId,
                 'time': timeDisplay,
-                'text': displayText,
+                'text': msgText,
                 'type': msgType,
                 'readBy': initialReadBy,
-                'giftEmoji':
-                    isGift ? (giftMeta['emoji'] ?? '🎁').toString() : '',
-                'giftName': resolvedGiftName,
-                'giftImage':
-                    isGift ? (giftMeta['image'] ?? '').toString() : '',
-                'giftVideo':
-                    isGift ? (giftMeta['video'] ?? '').toString() : '',
                 'stickerImage': stickerImg,
                 'stickerVideo': stickerVid,
                 'stickerLottie': stickerLottie,
@@ -1330,19 +1396,18 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                     roomId: targetRoom,
                     peerUid: cleanS.isNotEmpty ? cleanS : sId,
                     peerName: senderNick,
-                    messageText: displayText,
+                    messageText: msgText,
                     timeText: timeDisplay,
                     isFromMe: false,
                   );
                 }
-                if (isGift) _enqueueGiftVideoOnce(incomingMsg);
                 if (msgType == 'sticker' && isRealtimeFresh) {
                   if (stickerVid.trim().isNotEmpty) {
                     _triggerCenterCircleStickerVideo(
                       msgId: msgId,
                       videoPath: stickerVid,
                       fallbackImage: stickerImg,
-                      label: displayText,
+                      label: msgText,
                     );
                   } else if (stickerLottie.isNotEmpty) {
                     _triggerFullScreenLottie(msgId, stickerLottie);
@@ -1377,7 +1442,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           )
           .subscribe();
     } catch (e) {
-      debugPrint('ℹ️ 啟動 Realtime 失敗: $e');
+      debugPrint('❌ 啟動 Realtime 失敗: $e');
     }
   }
 
@@ -1403,7 +1468,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       _isPlayingStickerVideo = false;
       _stickerVideoReady = false;
       _activeStickerVideoPath = null;
-      _activeStickerFallbackImage = null;
       _activeStickerLabel = '';
     });
   }
@@ -1418,24 +1482,19 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     if (cleanVid.isEmpty || _isDisposed || !mounted) return;
     final String key = '$_viewerCleanUid::$msgId::$cleanVid';
     if (!_globalPlayedStickerKeys.add(key)) return;
-
     _disposeStickerVideoController();
     HapticFeedback.mediumImpact();
     setState(() {
       _isPlayingStickerVideo = true;
       _stickerVideoReady = false;
       _activeStickerVideoPath = cleanVid;
-      _activeStickerFallbackImage =
-          fallbackImage.trim().isNotEmpty ? fallbackImage.trim() : null;
       _activeStickerLabel = label;
     });
-
-    // 最長 6 秒自動收合，避免卡住畫面
     _stickerVideoFallbackTimer = Timer(const Duration(seconds: 6), () {
       _closeCenterStickerVideoOverlay();
     });
-
-    final ctrl = VideoPlayerController.asset(cleanVid);
+    final ctrl =
+        VideoPlayerController.asset(_activeStickerVideoPath ?? cleanVid);
     _stickerVideoController = ctrl;
     ctrl.initialize().then((_) {
       if (_isDisposed ||
@@ -1461,8 +1520,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         ctrl.setLooping(false);
         ctrl.play().catchError((_) {});
       } catch (_) {}
-    }).catchError((_) {
-      // 影片無法解碼時自動保留圓形圖片展示，不會黑屏報錯
+    }).catchError((e) {
+      debugPrint('❌ [短片載入失敗] $e');
       if (!_isDisposed && mounted && _stickerVideoController == ctrl) {
         setState(() => _stickerVideoReady = false);
       }
@@ -1529,7 +1588,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         }
       }
     } catch (e) {
-      debugPrint('ℹ️ 查詢群組解散狀態略過: $e');
+      debugPrint('❌ [_checkGroupDismissedStatus] $e');
     }
   }
 
@@ -1557,10 +1616,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     String type = 'text',
     String recipientId = '',
     String recipientName = '',
-    String giftEmoji = '',
-    String giftName = '',
-    String giftImage = '',
-    String giftVideo = '',
     String cardNickname = '',
     String cardRole = '',
     String targetGroupId = '',
@@ -1590,35 +1645,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       return false;
     }
     final trimmed = text.trim();
-    if (trimmed.isEmpty && type != 'sticker') return false;
+    if (trimmed.isEmpty && type != 'sticker' && type != 'mini_emoji') {
+      return false;
+    }
     _typingStopTimer?.cancel();
     if (_amTyping) {
       _amTyping = false;
       _broadcastTypingStatus(false);
     }
-    final bool isGift = type == 'gift';
     final String msgId = 'msg_${DateTime.now().microsecondsSinceEpoch}';
-    final Map giftMeta = isGift
-        ? _findGiftMetaByNameOrText(giftName, trimmed)
-        : const {'emoji': '', 'name': '', 'image': '', 'video': ''};
-    final String resolvedGiftEmoji = isGift
-        ? (giftEmoji.isNotEmpty
-            ? giftEmoji
-            : (giftMeta['emoji'] ?? '🎁').toString())
-        : '';
-    final String resolvedGiftName = isGift
-        ? (giftName.isNotEmpty ? giftName : (giftMeta['name'] ?? '').toString())
-        : '';
-    final String resolvedGiftImage = isGift
-        ? (giftImage.isNotEmpty
-            ? giftImage
-            : (giftMeta['image'] ?? '').toString())
-        : '';
-    final String resolvedGiftVideo = isGift
-        ? (giftVideo.isNotEmpty
-            ? giftVideo
-            : (giftMeta['video'] ?? '').toString())
-        : '';
     final String rawB = widget.targetUid.trim().isNotEmpty
         ? widget.targetUid.trim()
         : widget.chatTitle.trim();
@@ -1627,8 +1662,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
             ? _cleanUidOnly(recipientId)
             : recipientName.trim())
         : _cleanUidOnly(rawB);
-    final String finalDisplayText =
-        isGift ? _formatCleanGiftLabel(resolvedGiftName, trimmed) : trimmed;
     final String cleanMe = _viewerCleanUid;
     final String nowTimeStr = _currentTimeString();
     final newMsg = {
@@ -1640,13 +1673,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       'recipientName':
           recipientName.isNotEmpty ? recipientName : widget.chatTitle,
       'time': nowTimeStr,
-      'text': finalDisplayText,
-      'type': isGift ? 'gift' : type,
+      'text': trimmed,
+      'type': type,
       'readBy': <String>[],
-      'giftEmoji': resolvedGiftEmoji,
-      'giftName': resolvedGiftName,
-      'giftImage': resolvedGiftImage,
-      'giftVideo': resolvedGiftVideo,
       'cardNickname': cardNickname,
       'cardRole': cardRole,
       'targetGroupId': targetGroupId,
@@ -1655,13 +1684,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       'stickerVideo': stickerVideo,
       'stickerLottie': stickerLottie,
     };
-    if (!isGift && type != 'sticker') _textController.clear();
+    if (type != 'sticker' && type != 'mini_emoji') _textController.clear();
     if (!widget.isGroup) {
       _shared.recordDirectMessageSent(
         roomId: _computedRoomId,
         peerUid: targetRecipientId,
         peerName: widget.chatTitle,
-        messageText: finalDisplayText,
+        messageText: trimmed,
         timeText: nowTimeStr,
         isFromMe: true,
       );
@@ -1672,9 +1701,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         'room_id': _computedRoomId,
         'sender_id': cleanMe,
         'recipient_id': targetRecipientId,
-        'message': finalDisplayText,
-        'msg_type': isGift ? 'gift' : type,
-        'gift_name': resolvedGiftName,
+        'message': trimmed,
+        'msg_type': type,
         'read_by': const <String>[],
         'created_at': DateTime.now().toUtc().toIso8601String(),
       });
@@ -1688,14 +1716,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     if (mounted && !_isDisposed) {
       setState(() => _appendMessageIfUnique(newMsg));
       _scrollToLatestMessage(animated: true);
-      if (isGift) _enqueueGiftVideoOnce(newMsg);
       if (type == 'sticker') {
         if (stickerVideo.trim().isNotEmpty) {
           _triggerCenterCircleStickerVideo(
             msgId: msgId,
             videoPath: stickerVideo,
             fallbackImage: stickerImage,
-            label: finalDisplayText,
+            label: trimmed,
           );
         } else if (stickerLottie.isNotEmpty) {
           _triggerFullScreenLottie(msgId, stickerLottie);
@@ -1703,169 +1730,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       }
     }
     return true;
-  }
-
-  void _enqueueUnplayedGiftsFromMessages() {
-    if (!mounted || _isDisposed) return;
-    for (final m in _roomMessages) {
-      if (m is Map && _isGiftMessage(m)) _enqueueGiftVideoOnce(m);
-    }
-  }
-
-  void _enqueueGiftVideoOnce(Map giftMsg) {
-    if (!mounted || _isDisposed) return;
-    final String mid = (giftMsg['id'] ?? '').toString().trim();
-    if (mid.isEmpty) return;
-    final String uniqueGiftPlayKey = '$_viewerCleanUid::$_computedRoomId::$mid';
-    if (!_globalPlayedGiftKeys.add(uniqueGiftPlayKey)) return;
-    final String rawSenderKey =
-        (giftMsg['senderId'] ?? '').toString().trim().isNotEmpty
-            ? (giftMsg['senderId'] ?? '').toString().trim()
-            : (giftMsg['senderName'] ?? '').toString().trim();
-    final String cleanSenderKey = _cleanUidOnly(rawSenderKey).isNotEmpty
-        ? _cleanUidOnly(rawSenderKey)
-        : rawSenderKey;
-    final String msgText = (giftMsg['text'] ?? '').toString();
-    final String rawGiftName = (giftMsg['giftName'] ?? '').toString();
-    final Map meta = _findGiftMetaByNameOrText(rawGiftName, msgText);
-    String senderAvatarUrl = _resolveAvatarFromSupabaseByKey(
-        cleanSenderKey.isNotEmpty ? cleanSenderKey : _currentUserId);
-    if (senderAvatarUrl.isEmpty && _myUserProfile.isNotEmpty) {
-      senderAvatarUrl = _shared.resolveUserAvatarUrl(_myUserProfile);
-    }
-    final String rawRecKey =
-        (giftMsg['recipientId'] ?? '').toString().trim().isNotEmpty
-            ? (giftMsg['recipientId'] ?? '').toString().trim()
-            : (widget.targetUid.trim().isNotEmpty
-                ? widget.targetUid.trim()
-                : widget.chatTitle.trim());
-    final String cleanRecKey = _cleanUidOnly(rawRecKey);
-    String recipientAvatarUrl = _resolveAvatarFromSupabaseByKey(
-        cleanRecKey.isNotEmpty ? cleanRecKey : rawRecKey);
-    if (recipientAvatarUrl.isEmpty && _targetUserProfile.isNotEmpty) {
-      recipientAvatarUrl = _shared.resolveUserAvatarUrl(_targetUserProfile);
-    }
-    final payload = {
-      'id': mid,
-      'senderId': cleanSenderKey,
-      'senderName': _resolveDisplayNameFromSupabaseByKey(
-        cleanSenderKey.isNotEmpty ? cleanSenderKey : _currentUserId,
-        (giftMsg['senderName'] ?? _currentMyNickname).toString(),
-      ),
-      'senderAvatarUrl': senderAvatarUrl,
-      'senderAvatar': senderAvatarUrl,
-      'recipientId': cleanRecKey,
-      'recipientName': _resolveDisplayNameFromSupabaseByKey(
-        cleanRecKey.isNotEmpty ? cleanRecKey : rawRecKey,
-        (giftMsg['recipientName'] ?? widget.chatTitle).toString(),
-      ),
-      'recipientAvatarUrl': recipientAvatarUrl,
-      'recipientAvatar': recipientAvatarUrl,
-      'giftEmoji': ((giftMsg['giftEmoji'] ?? '').toString().isNotEmpty)
-          ? giftMsg['giftEmoji'].toString()
-          : (meta['emoji'] ?? '🎁').toString(),
-      'giftName': rawGiftName.isNotEmpty
-          ? rawGiftName
-          : (meta['name'] ?? '禮物卡').toString(),
-      'giftImage': ((giftMsg['giftImage'] ?? '').toString().isNotEmpty)
-          ? giftMsg['giftImage'].toString()
-          : (meta['image'] ?? '').toString(),
-      'giftVideo': ((giftMsg['giftVideo'] ?? '').toString().isNotEmpty)
-          ? giftMsg['giftVideo'].toString()
-          : (meta['video'] ?? '').toString(),
-    };
-    setState(() => _giftVideoQueue.add(payload));
-    if (!_isPlayingGiftVideo) _playNextGiftInQueue();
-  }
-
-  void _playNextGiftInQueue() {
-    if (!mounted || _isDisposed) return;
-    if (_giftVideoQueue.isEmpty) {
-      setState(() {
-        _isPlayingGiftVideo = false;
-        _activeGiftVideoOverlay = {};
-      });
-      return;
-    }
-    setState(() {
-      _activeGiftVideoOverlay = _giftVideoQueue.removeAt(0) as Map;
-      _isPlayingGiftVideo = true;
-    });
-  }
-
-  void _onGiftVideoCompleted(String completedGiftId) {
-    if (mounted &&
-        !_isDisposed &&
-        _isPlayingGiftVideo &&
-        _activeGiftVideoOverlay['id'] == completedGiftId) {
-      _playNextGiftInQueue();
-    }
-  }
-
-  void _skipCurrentGiftVideo() {
-    if (_isPlayingGiftVideo) _playNextGiftInQueue();
-  }
-
-  Widget _buildGiftArtwork(String imagePath, String emoji, {double size = 32}) {
-    if (imagePath.isNotEmpty) {
-      return Image.asset(
-        imagePath,
-        width: size,
-        height: size,
-        fit: BoxFit.contain,
-        errorBuilder: (_, __, ___) =>
-            Text(emoji, style: TextStyle(fontSize: size * 0.72)),
-      );
-    }
-    return Text(emoji, style: TextStyle(fontSize: size * 0.72));
-  }
-
-  String _resolveGiftRepresentativeKey(bool isMe, Map msg) {
-    final String recId = _cleanUidOnly((msg['recipientId'] ?? '').toString());
-    final String sId = _cleanUidOnly((msg['senderId'] ?? '').toString());
-    final String fallback = _cleanUidOnly(widget.targetUid.trim().isNotEmpty
-        ? widget.targetUid.trim()
-        : widget.chatTitle.trim());
-    if (isMe) return recId.isNotEmpty ? recId : fallback;
-    return recId.isNotEmpty ? recId : (sId.isNotEmpty ? sId : fallback);
-  }
-
-  Widget _buildGiftTargetBadge(bool isMe, Map msg) {
-    final String repKey = _resolveGiftRepresentativeKey(isMe, msg);
-    Map profile = _findProfileByKey(repKey);
-    String avatarUrl = '';
-    if (profile.isNotEmpty) {
-      avatarUrl = _shared.resolveUserAvatarUrl(profile);
-    }
-    if (avatarUrl.isEmpty) {
-      avatarUrl = _resolveAvatarFromSupabaseByKey(repKey);
-    }
-    return GestureDetector(
-      onTap: () {
-        if (repKey.isEmpty) return;
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => OtherUserProfileDetailScreen(userName: repKey),
-          ),
-        );
-      },
-      child: Container(
-        width: 21,
-        height: 28,
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: _panelDark,
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: _buildCachedNetworkAvatar(
-          avatarUrl,
-          fallbackIcon: Icons.person,
-          iconSize: 13,
-          iconColor: Colors.white,
-        ),
-      ),
-    );
   }
 
   void _onTapMessageAvatar(bool isMe, Map msg) {
@@ -2022,7 +1886,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                           .from('chat_messages')
                           .delete()
                           .eq('id', msgId);
-                    } catch (_) {}
+                    } catch (e) {
+                      debugPrint('❌ [刪除訊息錯誤] $e');
+                    }
                   }
                   _shared.showTechBanner('已刪除訊息', accentColor: _neonRed);
                 },
@@ -2036,7 +1902,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   Widget _buildUnifiedStreamChatBubble({
     required BuildContext context,
     required bool isMe,
-    required bool isGift,
     required Map msg,
     required String timeStr,
   }) {
@@ -2049,6 +1914,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final String rawMsgText = (msg['text'] ?? '').toString();
     final String stickerImg = (msg['stickerImage'] ?? '').toString();
     const String gameToken = '"遊戲圖標"';
+    const TextStyle messageTextStyle = TextStyle(
+      color: _bubbleWhiteText,
+      fontSize: 15.5,
+      fontWeight: _thinWeight,
+    );
+
     return GestureDetector(
       onLongPress: () => _showMessageActionMenu(context, msg),
       child: Container(
@@ -2100,29 +1971,22 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
             child: Padding(
               padding:
                   const EdgeInsets.symmetric(horizontal: 13, vertical: 9.5),
-              child: isGift
+              child: (msgType == 'sticker' || msgType == 'mini_emoji') &&
+                      stickerImg.isNotEmpty
                   ? Row(
                       mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        const Text('送出了',
-                            style: TextStyle(
-                                color: _bubbleWhiteText,
-                                fontSize: 14.5,
-                                fontWeight: _thinWeight)),
-                        const SizedBox(width: 6),
-                        _buildGiftArtwork(
-                          (msg['giftImage'] ?? '').toString(),
-                          (msg['giftEmoji'] ?? '🎁').toString(),
-                          size: 32,
+                        Image.asset(
+                          stickerImg,
+                          width: msgType == 'mini_emoji' ? 48 : 80,
+                          height: msgType == 'mini_emoji' ? 48 : 80,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => const Icon(
+                              Icons.broken_image,
+                              color: Colors.white54,
+                              size: 36),
                         ),
-                        const SizedBox(width: 6),
-                        const Text('給',
-                            style: TextStyle(
-                                color: _bubbleWhiteText,
-                                fontSize: 14.5,
-                                fontWeight: _thinWeight)),
-                        const SizedBox(width: 6),
-                        _buildGiftTargetBadge(isMe, msg),
                         if (timeStr.isNotEmpty) ...[
                           const SizedBox(width: 6),
                           Text(timeStr,
@@ -2133,485 +1997,138 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                         ],
                       ],
                     )
-                  : msgType == 'sticker' && stickerImg.isNotEmpty
-                      ? Row(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Image.asset(
-                              stickerImg,
-                              width: 80,
-                              height: 80,
-                              fit: BoxFit.contain,
-                              errorBuilder: (_, __, ___) => const Icon(
-                                  Icons.broken_image,
-                                  color: Colors.white54,
-                                  size: 40),
-                            ),
-                            if (timeStr.isNotEmpty) ...[
-                              const SizedBox(width: 6),
-                              Text(timeStr,
-                                  style: const TextStyle(
-                                      color: _bubbleSubWhiteText,
-                                      fontSize: 9.5,
-                                      fontWeight: _thinWeight)),
-                            ],
-                          ],
-                        )
-                      : msgType == 'contact_card'
-                          ? GestureDetector(
-                              onTap: () {
-                                final String targetUser =
-                                    (msg['cardNickname'] ?? '')
-                                        .toString()
-                                        .trim();
-                                if (targetUser.isEmpty) return;
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) =>
-                                        OtherUserProfileDetailScreen(
-                                            userName: targetUser),
-                                  ),
-                                );
-                              },
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const CircleAvatar(
-                                    radius: 14,
-                                    backgroundColor: Color(0xFF152232),
-                                    child: Icon(Icons.badge_rounded,
-                                        color: _brightCyan, size: 16),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Flexible(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          '名片：${msg['cardNickname'] ?? '社群用戶'}',
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        const SizedBox(height: 2),
-                                        const Text(
-                                          '點擊瀏覽個人主頁 ›',
-                                          style: TextStyle(
-                                            color: _neonCyan,
-                                            fontSize: 10,
-                                            fontWeight: _thinWeight,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  if (timeStr.isNotEmpty) ...[
-                                    const SizedBox(width: 6),
-                                    Text(timeStr,
-                                        style: const TextStyle(
-                                            color: _bubbleSubWhiteText,
-                                            fontSize: 9.5,
-                                            fontWeight: _thinWeight)),
-                                  ],
-                                ],
-                              ),
-                            )
-                          : rawMsgText.contains(gameToken)
-                              ? RichText(
-                                  text: TextSpan(
-                                    children: [
-                                      TextSpan(
-                                        text: rawMsgText
-                                            .split(gameToken)
-                                            .first,
-                                        style: const TextStyle(
-                                          color: _neonYellow,
-                                          fontSize: 15.5,
-                                          fontStyle: FontStyle.italic,
-                                          fontWeight: FontWeight.w500,
-                                          letterSpacing: 0.5,
-                                        ),
-                                      ),
-                                      const WidgetSpan(
-                                        alignment:
-                                            PlaceholderAlignment.middle,
-                                        child: Padding(
-                                          padding:
-                                              EdgeInsets.symmetric(
-                                                  horizontal: 4),
-                                          child: Icon(
-                                              Icons.grid_view_rounded,
-                                              color: _neonCyan,
-                                              size: 18),
-                                        ),
-                                      ),
-                                      TextSpan(
-                                        text: rawMsgText.length >
-                                                rawMsgText.indexOf(gameToken) +
-                                                    gameToken.length
-                                            ? rawMsgText.substring(
-                                                rawMsgText.indexOf(gameToken) +
-                                                    gameToken.length)
-                                            : '',
-                                        style: const TextStyle(
-                                          color: _brightCyan,
-                                          fontSize: 15.5,
-                                          fontStyle: FontStyle.italic,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                      if (timeStr.isNotEmpty)
-                                        TextSpan(
-                                          text: '  $timeStr',
-                                          style: const TextStyle(
-                                              color: _bubbleSubWhiteText,
-                                              fontSize: 9.5,
-                                              fontWeight: _thinWeight),
-                                        ),
-                                    ],
-                                  ),
-                                )
-                              : RichText(
-                                  text: TextSpan(
-                                    children: [
-                                      TextSpan(
-                                        text: rawMsgText,
-                                        style: const TextStyle(
-                                            color: _bubbleWhiteText,
-                                            fontSize: 15.5,
-                                            fontWeight: _thinWeight),
-                                      ),
-                                      if (timeStr.isNotEmpty)
-                                        TextSpan(
-                                          text: '  $timeStr',
-                                          style: const TextStyle(
-                                              color: _bubbleSubWhiteText,
-                                              fontSize: 9.5,
-                                              fontWeight: _thinWeight),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _showGiftCardPickerSheet(BuildContext context) {
-    if (_isGroupDismissed) return;
-    if (_isPeerRestrictedForDm()) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('已封鎖或拉黑，無法送禮',
-              style: TextStyle(fontWeight: _thinWeight)),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
-      return;
-    }
-    if (widget.isGroup && _realGroupRecipients.isEmpty) {
-      _loadRealGroupMembersFromSupabase();
-    }
-    final List recipientOptions = widget.isGroup
-        ? (_realGroupRecipients.isNotEmpty
-            ? _realGroupRecipients
-            : [
-                for (final name in _fallbackGroupRecipients)
-                  {'uid': name, 'name': name},
-              ])
-        : [
-            {
-              'uid': _cleanUidOnly(widget.targetUid.trim().isNotEmpty
-                  ? widget.targetUid.trim()
-                  : widget.chatTitle.trim()),
-              'name': widget.chatTitle,
-            },
-          ];
-    final Map firstOpt = recipientOptions.isNotEmpty
-        ? (recipientOptions.first as Map)
-        : const {};
-    String selectedRecipientUid =
-        widget.isGroup ? '' : (firstOpt['uid'] ?? '').toString();
-    String selectedRecipientName = widget.isGroup ? '' : widget.chatTitle;
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: _panelDark,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) => StatefulBuilder(
-        builder: (context, setSheetState) {
-          final bool hasSelectedRecipient =
-              !widget.isGroup || selectedRecipientName.isNotEmpty;
-          return DefaultTextStyle.merge(
-            style: const TextStyle(fontWeight: _thinWeight),
-            child: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          widget.isGroup ? '群組送禮卡（指定群友）' : '私聊送禮卡',
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 15,
-                              fontWeight: _thinWeight),
-                        ),
-                        const Text('每位看過一次，重入不播',
-                            style: TextStyle(
-                                color: _neonCyan,
-                                fontSize: 11,
-                                fontWeight: _thinWeight)),
-                      ],
-                    ),
-                    if (widget.isGroup) ...[
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          const Text('收禮群友：',
-                              style: TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 12,
-                                  fontWeight: _thinWeight)),
-                          const SizedBox(width: 6),
-                          Text(
-                            selectedRecipientName.isEmpty
-                                ? '未選擇'
-                                : selectedRecipientName,
-                            style: TextStyle(
-                                color: selectedRecipientName.isEmpty
-                                    ? Colors.white38
-                                    : _brightCyan,
-                                fontSize: 12,
-                                fontWeight: _thinWeight),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        height: 36,
-                        child: ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          itemCount: recipientOptions.length,
-                          separatorBuilder: (_, __) =>
-                              const SizedBox(width: 10),
-                          itemBuilder: (context, index) {
-                            final Map personMap =
-                                recipientOptions[index] as Map;
-                            final String pUid =
-                                (personMap['uid'] ?? '').toString();
-                            final String person =
-                                (personMap['name'] ?? '').toString();
-                            final bool picked =
-                                selectedRecipientName == person &&
-                                    selectedRecipientUid == pUid;
-                            return GestureDetector(
-                              onTap: () => setSheetState(() {
-                                if (picked) {
-                                  selectedRecipientUid = '';
-                                  selectedRecipientName = '';
-                                } else {
-                                  selectedRecipientUid = pUid;
-                                  selectedRecipientName = person;
-                                }
-                              }),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 12, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: picked
-                                      ? _neonCyan.withValues(alpha: 0.16)
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: picked
-                                      ? Border.all(
-                                          color: _neonCyan, width: 1.3)
-                                      : null,
-                                ),
-                                alignment: Alignment.center,
-                                child: Text(
-                                  person,
-                                  style: TextStyle(
-                                      color: picked
-                                          ? _brightCyan
-                                          : Colors.white60,
-                                      fontSize: 12.5,
-                                      fontWeight: _thinWeight),
-                                ),
+                  : msgType == 'contact_card'
+                      ? GestureDetector(
+                          onTap: () {
+                            final String targetUser =
+                                (msg['cardNickname'] ?? '').toString().trim();
+                            if (targetUser.isEmpty) return;
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) =>
+                                    OtherUserProfileDetailScreen(
+                                        userName: targetUser),
                               ),
                             );
                           },
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 14),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        const double spacing = 8.0;
-                        const int visibleCount = 4;
-                        final double cardWidth = (constraints.maxWidth -
-                                spacing * (visibleCount - 1)) /
-                            visibleCount;
-                        const double cardHeight = 156.0;
-                        return SizedBox(
-                          height: cardHeight,
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            itemCount: _giftCards.length,
-                            separatorBuilder: (_, __) =>
-                                const SizedBox(width: spacing),
-                            itemBuilder: (context, index) {
-                              final card = _giftCards[index] as Map;
-                              final String emoji = card['emoji'].toString();
-                              final String name = card['name'].toString();
-                              final String assetTitle =
-                                  (card['assetTitle'] ?? name).toString();
-                              final String imagePath = card['image'].toString();
-                              final String videoPath =
-                                  (card['video'] ?? '').toString();
-                              final String pts = card['pts'].toString();
-                              final asset =
-                                  _shared.findAssetByTitle(assetTitle);
-                              final int selfCount =
-                                  (asset?['self'] as int?) ?? 0;
-                              final bool hasStock = selfCount > 0;
-                              return SizedBox(
-                                width: cardWidth,
-                                height: cardHeight,
-                                child: GestureDetector(
-                                  onTap: () async {
-                                    if (_isSendingGift) return;
-                                    if (!hasSelectedRecipient) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                          content: Text(
-                                              '請先選擇收禮群友（目前為未選擇）',
-                                              style: TextStyle(
-                                                  fontWeight: _thinWeight)),
-                                          duration: Duration(seconds: 2),
-                                        ),
-                                      );
-                                      return;
-                                    }
-                                    if (!hasStock) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                              '「$name」自充庫存為 0，無法送禮',
-                                              style: const TextStyle(
-                                                  fontWeight: _thinWeight)),
-                                          duration: const Duration(seconds: 2),
-                                        ),
-                                      );
-                                      return;
-                                    }
-                                    _isSendingGift = true;
-                                    Navigator.pop(context);
-                                    try {
-                                      final bool sent = await _sendMessage(
-                                        '送出了$name',
-                                        type: 'gift',
-                                        recipientId: selectedRecipientUid,
-                                        recipientName: selectedRecipientName,
-                                        giftEmoji: emoji,
-                                        giftName: name,
-                                        giftImage: imagePath,
-                                        giftVideo: videoPath,
-                                      );
-                                      if (sent) {
-                                        _shared.consumeSelfCardForGift(
-                                            assetTitle,
-                                            quantity: 1);
-                                      } else {
-                                        if (context.mounted) {
-                                          ScaffoldMessenger.of(context)
-                                              .showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                  '「$name」發送未成功，已保留庫存',
-                                                  style: const TextStyle(
-                                                      fontWeight: _thinWeight)),
-                                              duration:
-                                                  const Duration(seconds: 2),
-                                            ),
-                                          );
-                                        }
-                                      }
-                                    } finally {
-                                      _isSendingGift = false;
-                                    }
-                                  },
-                                  child: Opacity(
-                                    opacity: hasStock ? 1.0 : 0.42,
-                                    child: Container(
-                                      padding: const EdgeInsets.fromLTRB(
-                                          4, 6, 4, 6),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFF0D131F),
-                                        borderRadius: BorderRadius.circular(12),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const CircleAvatar(
+                                radius: 14,
+                                backgroundColor: Color(0xFF152232),
+                                child: Icon(Icons.badge_rounded,
+                                    color: _brightCyan, size: 16),
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '名片：${msg['cardNickname'] ?? '社群用戶'}',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.bold,
                                       ),
-                                      child: Column(
-                                        children: [
-                                          Expanded(
-                                            child: Center(
-                                              child: _buildGiftArtwork(
-                                                  imagePath, emoji,
-                                                  size: 96),
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(name,
-                                              style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 12,
-                                                  fontWeight: _thinWeight),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis),
-                                          Text(
-                                            hasStock
-                                                ? '$pts · 自充$selfCount'
-                                                : '自充0 · 不可送',
-                                            style: const TextStyle(
-                                                color: _neonCyan,
-                                                fontSize: 9.5,
-                                                fontWeight: _thinWeight),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ],
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    const Text(
+                                      '點擊瀏覽個人主頁 ›',
+                                      style: TextStyle(
+                                        color: _neonCyan,
+                                        fontSize: 10,
+                                        fontWeight: _thinWeight,
                                       ),
                                     ),
-                                  ),
+                                  ],
                                 ),
-                              );
-                            },
+                              ),
+                              if (timeStr.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                Text(timeStr,
+                                    style: const TextStyle(
+                                        color: _bubbleSubWhiteText,
+                                        fontSize: 9.5,
+                                        fontWeight: _thinWeight)),
+                              ],
+                            ],
                           ),
-                        );
-                      },
-                    ),
-                  ],
-                ),
-              ),
+                        )
+                      : rawMsgText.contains(gameToken)
+                          ? RichText(
+                              text: TextSpan(
+                                children: [
+                                  TextSpan(
+                                    text: rawMsgText.split(gameToken).first,
+                                    style: const TextStyle(
+                                      color: _neonYellow,
+                                      fontSize: 15.5,
+                                      fontStyle: FontStyle.italic,
+                                      fontWeight: FontWeight.w500,
+                                      letterSpacing: 0.5,
+                                    ),
+                                  ),
+                                  const WidgetSpan(
+                                    alignment: PlaceholderAlignment.middle,
+                                    child: Padding(
+                                      padding:
+                                          EdgeInsets.symmetric(horizontal: 4),
+                                      child: Icon(Icons.grid_view_rounded,
+                                          color: _neonCyan, size: 18),
+                                    ),
+                                  ),
+                                  TextSpan(
+                                    text: rawMsgText.length >
+                                            rawMsgText.indexOf(gameToken) +
+                                                gameToken.length
+                                        ? rawMsgText.substring(
+                                            rawMsgText.indexOf(gameToken) +
+                                                gameToken.length)
+                                        : '',
+                                    style: const TextStyle(
+                                      color: _brightCyan,
+                                      fontSize: 15.5,
+                                      fontStyle: FontStyle.italic,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  if (timeStr.isNotEmpty)
+                                    TextSpan(
+                                      text: '  $timeStr',
+                                      style: const TextStyle(
+                                          color: _bubbleSubWhiteText,
+                                          fontSize: 9.5,
+                                          fontWeight: _thinWeight),
+                                    ),
+                                ],
+                              ),
+                            )
+                          : RichText(
+                              text: TextSpan(
+                                children: [
+                                  ..._buildMixedTextAndEmojiSpans(
+                                    rawMsgText,
+                                    textStyle: messageTextStyle,
+                                  ),
+                                  if (timeStr.isNotEmpty)
+                                    TextSpan(
+                                      text: '  $timeStr',
+                                      style: const TextStyle(
+                                          color: _bubbleSubWhiteText,
+                                          fontSize: 9.5,
+                                          fontWeight: _thinWeight),
+                                    ),
+                                ],
+                              ),
+                            ),
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }
@@ -2735,8 +2252,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     if (_isGroupDismissed) return;
     if (label == '照片') {
       _showPhotoActionSheet(context);
-    } else if (label == '禮物') {
-      _showGiftCardPickerSheet(context);
     } else if (label == '定位') {
       _shared.showTechBanner('即將更新', accentColor: _neonCyan);
     } else if (label == '名片') {
@@ -2918,7 +2433,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                       .from('chat_messages')
                       .delete()
                       .eq('room_id', _computedRoomId);
-                } catch (_) {}
+                } catch (e) {
+                  debugPrint('❌ [清空聊天記錄錯誤] $e');
+                }
                 if (mounted && !_isDisposed) {
                   setState(() {});
                   Navigator.pop(context);
@@ -2974,7 +2491,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         'enrolled_count': nextEnrolled,
       }).eq('id', cleanGid);
     } catch (e) {
-      debugPrint('ℹ️ 封鎖群組時移除成員略過: $e');
+      debugPrint('❌ [_removeMeFromGroupInSupabase] $e');
     }
   }
 
@@ -3044,7 +2561,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         ? widget.targetUid.trim()
         : widget.chatTitle.trim();
     final String cleanTargetUid = _cleanUidOnly(rawTarget);
-    const List<String> reasons = [
+    const reasons = [
       '騷擾或惡意言論',
       '垃圾廣告或詐騙',
       '不當或色情內容',
@@ -3335,7 +2852,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   Widget _buildSettingSwitchItem({
     required String title,
     required bool value,
-    required ValueChanged onChanged,
+    required ValueChanged<bool> onChanged,
   }) {
     return SwitchListTile(
       title: Text(title,
@@ -3371,7 +2888,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       isEmojiPanelOpen: _isEmojiPanelOpen,
       customStickers: _customStickers,
       emojiList: _emojiList,
-      onQuickGiftTap: () => _showGiftCardPickerSheet(context),
       onSendText: (val) => _sendMessage(val),
       onTextChanged: _onUserTypingInput,
       onInputTap: () => setState(() {
@@ -3404,97 +2920,78 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         }
       },
       onEmojiTap: (emoji) {
-        setState(() {
-          _textController.text += emoji;
-          _textController.selection = TextSelection.fromPosition(
-              TextPosition(offset: _textController.text.length));
-        });
-        _onUserTypingInput(_textController.text);
+        final String clean = emoji.trim();
+        final Map miniMeta = _findMiniEmojiMetaByTextOrId(clean);
+        if (miniMeta.isNotEmpty) {
+          final String id = (miniMeta['id'] ?? clean).toString().trim();
+          _insertTextAtCursor('[emj:$id]');
+        } else {
+          _insertTextAtCursor(emoji);
+        }
       },
     );
   }
 
   Widget _buildCenterCircleStickerOverlay() {
     if (!_isPlayingStickerVideo) return const SizedBox.shrink();
-    const double circleSize = 340;
+    final ctrl = _stickerVideoController;
+    final bool hasReadyVideo =
+        _stickerVideoReady && ctrl != null && ctrl.value.isInitialized;
+    // 短片尚未載入完成前，不先顯示靜態代表圖，直接等影片準備好才出現
+    if (!hasReadyVideo) return const SizedBox.shrink();
+
+    final Size screenSize = MediaQuery.of(context).size;
+    final double naturalW = ctrl.value.size.width > 0
+        ? ctrl.value.size.width
+        : screenSize.width * 0.92;
+    final double naturalH = ctrl.value.size.height > 0
+        ? ctrl.value.size.height
+        : screenSize.height * 0.78;
     return Positioned.fill(
       child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+        behavior: HitTestBehavior.translucent,
         onTap: _closeCenterStickerVideoOverlay,
-        child: Container(
-          color: Colors.black.withValues(alpha: 0.25),
-          alignment: Alignment.center,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: circleSize,
-                height: circleSize,
-                child: ShaderMask(
-                  shaderCallback: (rect) {
-                    return RadialGradient(
-                      center: Alignment.center,
-                      radius: 0.68,
-                      colors: [
-                        Colors.white,
-                        Colors.white,
-                        Colors.white.withValues(alpha: 0.20),
-                      ],
-                      stops: const [0.0, 0.84, 1.0],
-                    ).createShader(rect);
-                  },
-                  blendMode: BlendMode.dstIn,
-                  child: ClipOval(
-                    child: Container(
-                      color: Colors.black.withValues(alpha: 0.20),
-                      child: (_stickerVideoReady &&
-                              _stickerVideoController != null &&
-                              _stickerVideoController!.value.isInitialized)
-                          ? FittedBox(
-                              fit: BoxFit.cover,
-                              child: SizedBox(
-                                width: _stickerVideoController!.value.size.width > 0
-                                    ? _stickerVideoController!.value.size.width
-                                    : circleSize,
-                                height:
-                                    _stickerVideoController!.value.size.height > 0
-                                        ? _stickerVideoController!.value.size.height
-                                        : circleSize,
-                                child: VideoPlayer(_stickerVideoController!),
-                              ),
-                            )
-                          : (_activeStickerFallbackImage != null
-                              ? Image.asset(
-                                  _activeStickerFallbackImage!,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => const Icon(
-                                    Icons.emoji_emotions_rounded,
-                                    color: _neonYellow,
-                                    size: 96,
-                                  ),
-                                )
-                              : const Icon(
-                                  Icons.emoji_emotions_rounded,
-                                  color: _neonYellow,
-                                  size: 96,
-                                )),
+        child: Center(
+          child: Opacity(
+            opacity: 0.70,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: screenSize.width * 0.96,
+                    maxHeight: screenSize.height * 0.84,
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.contain,
+                    child: SizedBox(
+                      width: naturalW,
+                      height: naturalH,
+                      child: VideoPlayer(ctrl),
                     ),
                   ),
                 ),
-              ),
-              if (_activeStickerLabel.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(
-                  _activeStickerLabel,
-                  style: const TextStyle(
-                    color: _neonYellow,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w400,
-                    shadows: [Shadow(color: Colors.black, blurRadius: 8)],
+                if (_activeStickerLabel.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      _activeStickerLabel,
+                      style: const TextStyle(
+                        color: _neonYellow,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w400,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -3510,8 +3007,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           .toLowerCase()
           .contains(_chatSearchFilter.toLowerCase());
     }).toList();
-    final String activeGiftId =
-        (_activeGiftVideoOverlay['id'] ?? '').toString();
     final bool peerRestricted = _isPeerRestrictedForDm();
     return DefaultTextStyle.merge(
       style: const TextStyle(fontWeight: _thinWeight),
@@ -3682,7 +3177,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                                     _resolveSenderLabelForGroup(msg);
                                 final String timeStr =
                                     (msg['time'] ?? '').toString();
-                                final bool isGift = _isGiftMessage(msg);
                                 final bool isRepeatSpeaker =
                                     _isRepeatSpeakerFromPrev(
                                         visibleMessages, index);
@@ -3723,7 +3217,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                                             _buildUnifiedStreamChatBubble(
                                               context: context,
                                               isMe: isMe,
-                                              isGift: isGift,
                                               msg: msg,
                                               timeStr: timeStr,
                                             ),
@@ -3809,14 +3302,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 ],
               ),
               _buildCenterCircleStickerOverlay(),
-              if (_isPlayingGiftVideo)
-                ChatGiftVideoOverlay(
-                  activeGiftData: _activeGiftVideoOverlay,
-                  remainingQueueCount: _giftVideoQueue.length,
-                  onSkip: _skipCurrentGiftVideo,
-                  onCompleted: () => _onGiftVideoCompleted(activeGiftId),
-                  artworkBuilder: _buildGiftArtwork,
-                ),
               if (_isPlayingFullScreenSticker &&
                   _activeFullScreenLottiePath != null)
                 Positioned.fill(
