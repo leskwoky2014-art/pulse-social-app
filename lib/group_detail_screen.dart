@@ -13,6 +13,7 @@ import 'group_media_editor_screen.dart';
 import 'group_member_list_screen.dart';
 import 'other_user_profile_screen.dart';
 import 'profile_screen.dart';
+import 'services/location_service.dart';
 import 'video_feed_screen.dart';
 
 enum GroupRole { host, admin, member }
@@ -22,6 +23,8 @@ class GroupDetailScreen extends StatefulWidget {
   final String groupName;
   final String venueName;
   final String address;
+  final double? latitude;
+  final double? longitude;
   final String date;
   final String startTime;
   final String city;
@@ -47,6 +50,8 @@ class GroupDetailScreen extends StatefulWidget {
     this.groupName = '精彩組局',
     this.venueName = '精選場地',
     this.address = '商圈核心地標',
+    this.latitude,
+    this.longitude,
     this.date = '',
     this.startTime = '20:00',
     this.city = '香港',
@@ -100,6 +105,8 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
   late String _currentGroupName;
   late String _currentVenueName;
   late String _currentAddress;
+  double? _currentLatitude;
+  double? _currentLongitude;
   late String _currentDate;
   late String _currentStartTime;
   late String _currentCity;
@@ -217,6 +224,8 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
     _currentGroupName = widget.groupName;
     _currentVenueName = widget.venueName;
     _currentAddress = widget.address;
+    _currentLatitude = widget.latitude;
+    _currentLongitude = widget.longitude;
     _currentDate = widget.date;
     _currentStartTime = widget.startTime;
     _currentCity = widget.city;
@@ -539,6 +548,17 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
       _currentGroupName = (row['group_name'] as String?) ?? _currentGroupName;
       _currentVenueName = (row['venue_name'] as String?) ?? _currentVenueName;
       _currentAddress = (row['address'] as String?) ?? _currentAddress;
+      if (row.containsKey('latitude') || row.containsKey('longitude')) {
+        final double? dbLat = LocationService.parseCoordinate(row['latitude']);
+        final double? dbLng = LocationService.parseCoordinate(row['longitude']);
+        if (dbLat != null && dbLng != null) {
+          _currentLatitude = dbLat;
+          _currentLongitude = dbLng;
+        } else {
+          _currentLatitude = null;
+          _currentLongitude = null;
+        }
+      }
       _currentDate = dbDate;
       _currentStartTime = dbTime;
       _currentCity = (row['city'] as String?) ?? _currentCity;
@@ -592,6 +612,51 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
     } catch (e) {
       debugPrint('❌ 同步更新 Supabase groups 失敗: $e');
     }
+  }
+
+  Future<void> _editGroupLocationFromDetail() async {
+    if (!_isHostOrAdmin || _isGroupEnded) return;
+    final PickedLocation? picked = await LocationService.showLocationPickerSheet(
+      context: context,
+      sheetTitle: '修改活動地點與真實定位',
+      confirmLabel: '儲存活動定位',
+      cityBias: _currentCity,
+      initialTitle: _currentVenueName,
+      initialAddress: _currentAddress,
+      initialLatitude: _currentLatitude,
+      initialLongitude: _currentLongitude,
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (picked.title.trim().isNotEmpty) {
+        _currentVenueName = picked.title.trim();
+      }
+      _currentAddress = picked.address.trim();
+      _currentLatitude = picked.latitude;
+      _currentLongitude = picked.longitude;
+    });
+    final String? gid = widget.groupId;
+    if (gid != null && gid.trim().isNotEmpty) {
+      final Map<String, dynamic> fullPayload = {
+        'venue_name': _currentVenueName,
+        'address': _currentAddress,
+        'latitude': _currentLatitude,
+        'longitude': _currentLongitude,
+      };
+      try {
+        await _supabase.from('groups').update(fullPayload).eq('id', gid.trim());
+      } catch (_) {
+        await _updateGroupFieldsInSupabase({
+          'venue_name': _currentVenueName,
+          'address': _currentAddress,
+        });
+      }
+    }
+    if (!mounted) return;
+    _shared.showTechBanner(
+      picked.hasCoordinates ? '活動真實定位已更新' : '活動地址已更新',
+      accentColor: _neonCyan,
+    );
   }
 
   Future<bool> _canApplicantJoinGroup(Map applicant) async {
@@ -1456,6 +1521,12 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
                                         district: _currentDistrict,
                                         currentVenueName: _currentVenueName,
                                         currentAddress: _currentAddress,
+                                        latitude: _currentLatitude,
+                                        longitude: _currentLongitude,
+                                        onEditLocation:
+                                            (_isHostOrAdmin && !_isGroupEnded)
+                                                ? _editGroupLocationFromDetail
+                                                : null,
                                         currentFeeDescription:
                                             _currentFeeDescription,
                                         enrolledCount: _enrolledCount,
@@ -1517,10 +1588,19 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
                                   district: _currentDistrict,
                                   venueName: _currentVenueName,
                                   address: _currentAddress,
+                                  latitude: _currentLatitude,
+                                  longitude: _currentLongitude,
+                                  onEditLocation:
+                                      (_isHostOrAdmin && !_isGroupEnded)
+                                          ? _editGroupLocationFromDetail
+                                          : null,
                                 ),
                                 child: _buildInfoRow(
                                   FontAwesomeIcons.locationDot,
-                                  '定位：$_currentCity·$_currentDistrict $_currentVenueName ($_currentAddress) (點擊導航)',
+                                  _currentLatitude != null &&
+                                          _currentLongitude != null
+                                      ? '定位：$_currentCity·$_currentDistrict $_currentVenueName ($_currentAddress) · 已定位(點擊導航)'
+                                      : '定位：$_currentCity·$_currentDistrict $_currentVenueName ($_currentAddress) (點擊導航)',
                                 ),
                               ),
                               if (_currentRemarkText.isNotEmpty) ...[
@@ -1623,6 +1703,31 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
                               style: OutlinedButton.styleFrom(
                                 side: BorderSide(
                                     color: _neonCyan.withValues(alpha: 0.45)),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 8),
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10)),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _editGroupLocationFromDetail,
+                              icon: const Icon(Icons.edit_location_alt_outlined,
+                                  color: Color(0xFFFFF01F), size: 15),
+                              label: const Text(
+                                '改定位',
+                                style: TextStyle(
+                                  color: Color(0xFFFFF01F),
+                                  fontSize: 12,
+                                  fontWeight: _thinWeight,
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                side: BorderSide(
+                                    color: const Color(0xFFFFF01F)
+                                        .withValues(alpha: 0.5)),
                                 padding:
                                     const EdgeInsets.symmetric(vertical: 8),
                                 shape: RoundedRectangleBorder(

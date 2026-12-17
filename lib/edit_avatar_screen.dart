@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_shared_state.dart';
@@ -18,10 +19,13 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
   static const Color _bgDark = Color(0xFF070C14);
   static const Color _cardDark = Color(0xFF0E1826);
   static const int _maxImageBytes = 5 * 1024 * 1024;
+  static const double _previewCanvasSize = 220.0;
+  static const double _maxNormOffset = 0.6;
 
   final SupabaseClient _supabase = Supabase.instance.client;
   final AppSharedState _shared = AppSharedState.instance;
   final ImagePicker _picker = ImagePicker();
+  final GlobalKey _cropPreviewBoundaryKey = GlobalKey();
 
   String get _currentUserId =>
       _shared.resolveActiveUserIdentity().trim().isNotEmpty
@@ -45,7 +49,8 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
   Offset _adjustOffset = Offset.zero;
   double _dynamicScale = 1.0;
   Offset _dynamicOffset = Offset.zero;
-  bool _previewCircle = false;
+  bool _previewCircle = true;
+  bool _isApplyingCrop = false;
 
   @override
   void initState() {
@@ -76,12 +81,19 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
               : 'static';
           _dynamicScale =
               ((row['dynamic_avatar_scale'] as num?)?.toDouble() ?? 1.0)
-                  .clamp(0.8, 2.5);
-          final double dx =
+                  .clamp(0.8, 2.8);
+          final double rawDx =
               ((row['dynamic_avatar_dx'] as num?)?.toDouble() ?? 0.0);
-          final double dy =
+          final double rawDy =
               ((row['dynamic_avatar_dy'] as num?)?.toDouble() ?? 0.0);
-          _dynamicOffset = Offset(dx.clamp(-90.0, 90.0), dy.clamp(-90.0, 90.0));
+          final bool isLegacyPx = rawDx.abs() > 1.5 || rawDy.abs() > 1.5;
+          final double normDx =
+              (isLegacyPx ? rawDx / _previewCanvasSize : rawDx)
+                  .clamp(-_maxNormOffset, _maxNormOffset);
+          final double normDy =
+              (isLegacyPx ? rawDy / _previewCanvasSize : rawDy)
+                  .clamp(-_maxNormOffset, _maxNormOffset);
+          _dynamicOffset = Offset(normDx, normDy);
 
           final rawPhotos = row['profile_photos'];
           if (rawPhotos is List) {
@@ -99,12 +111,10 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
 
   void _showToast(String msg, {bool isError = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg, style: const TextStyle(color: Colors.white)),
-        backgroundColor: isError ? Colors.redAccent : const Color(0xFF0A2A3D),
-        duration: const Duration(seconds: 2),
-      ),
+    _shared.showTechBanner(
+      msg,
+      accentColor:
+          isError ? const Color(0xFFFF4B2B) : const Color(0xFF00E5FF),
     );
   }
 
@@ -148,10 +158,28 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
       } catch (_) {}
     }
     if (size > _maxImageBytes) {
-      _showToast('檔案大小超過 5MB 限制，請選擇較小的圖片', isError: true);
+      _showToast('圖片超過5MB請重選', isError: true);
       return false;
     }
     return true;
+  }
+
+  Future<Uint8List?> _captureCroppedPreviewPng() async {
+    try {
+      final RenderObject? ro =
+          _cropPreviewBoundaryKey.currentContext?.findRenderObject();
+      if (ro is! RenderRepaintBoundary) return null;
+      final ui.Image img = await ro.toImage(pixelRatio: 3.0);
+      try {
+        final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
+        return byteData?.buffer.asUint8List();
+      } finally {
+        img.dispose();
+      }
+    } catch (e) {
+      debugPrint('⚠️ 擷取裁切預覽失敗，將退回原圖: $e');
+      return null;
+    }
   }
 
   Future<String> _uploadToStorage({
@@ -160,13 +188,16 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
     required String bucket,
     required String folder,
     required String defaultExt,
+    bool forceDefaultExt = false,
   }) async {
     final String lower = '${file.name} ${file.path}'.toLowerCase();
     String ext = defaultExt;
-    for (var candidate in ['png', 'jpg', 'jpeg', 'webp']) {
-      if (lower.contains('.$candidate')) {
-        ext = candidate;
-        break;
+    if (!forceDefaultExt) {
+      for (var candidate in ['png', 'jpg', 'jpeg', 'webp']) {
+        if (lower.contains('.$candidate')) {
+          ext = candidate;
+          break;
+        }
       }
     }
     final String path = '$folder/${DateTime.now().microsecondsSinceEpoch}.$ext';
@@ -208,7 +239,7 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
       );
       if (file == null || !mounted) return;
       if (!_isStaticImageFileName('${file.name} ${file.path}')) {
-        _showToast('靜態頭像僅支援靜態 PNG/JPG 圖片', isError: true);
+        _showToast('僅支援靜態PNG/JPG', isError: true);
         return;
       }
       Uint8List bytes = await file.readAsBytes();
@@ -222,17 +253,17 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
         _pendingPhotoIndex = 0;
         _adjustScale = 1.0;
         _adjustOffset = Offset.zero;
-        _previewCircle = false;
+        _previewCircle = true;
       });
     } catch (e) {
       debugPrint('❌ 選擇靜態頭像失敗: $e');
-      _showToast('選擇圖片失敗，請稍後重試', isError: true);
+      _showToast('選擇圖片失敗請重試', isError: true);
     }
   }
 
   Future<void> _pickDraftDynamicAvatar() async {
     if (!_isVip) {
-      _showToast('需啟用月卡後才可使用動態頭像，請先啟用月卡', isError: true);
+      _showToast('動態頭像需啟用月卡', isError: true);
       return;
     }
     try {
@@ -250,19 +281,19 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
         _pendingImageFile = file;
         _pendingImageBytes = bytes;
         _pendingTargetKind = 'dynamic';
-        _adjustScale = _dynamicScale;
-        _adjustOffset = _dynamicOffset;
-        _previewCircle = false;
+        _adjustScale = 1.0;
+        _adjustOffset = Offset.zero;
+        _previewCircle = true;
       });
     } catch (e) {
       debugPrint('❌ 選擇動態頭像 PNG 失敗: $e');
-      _showToast('選擇 PNG 失敗，請稍後重試', isError: true);
+      _showToast('選擇PNG失敗請重試', isError: true);
     }
   }
 
   void _openExistingDynamicAdjust() {
     if (!_isVip) {
-      _showToast('需啟用月卡後才可使用動態頭像', isError: true);
+      _showToast('動態頭像需啟用月卡', isError: true);
       return;
     }
     if (_draftDynamicUrl.isEmpty) {
@@ -273,16 +304,19 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
       _pendingImageFile = null;
       _pendingImageBytes = null;
       _pendingTargetKind = 'dynamic';
-      _adjustScale = _dynamicScale;
-      _adjustOffset = _dynamicOffset;
-      _previewCircle = false;
+      _adjustScale = _dynamicScale.clamp(0.8, 2.8);
+      _adjustOffset = Offset(
+        _dynamicOffset.dx * _previewCanvasSize,
+        _dynamicOffset.dy * _previewCanvasSize,
+      );
+      _previewCircle = true;
     });
   }
 
   Future<void> _pickDraftPhotoSlot(int index) async {
     final bool isUnlocked = index < 2 || _isVip;
     if (!isUnlocked) {
-      _showToast('第 3、4 格相片需啟用月卡解鎖', isError: true);
+      _showToast('第3、4格需月卡解鎖', isError: true);
       return;
     }
     try {
@@ -294,7 +328,7 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
       );
       if (file == null || !mounted) return;
       if (!_isStaticImageFileName('${file.name} ${file.path}')) {
-        _showToast('相片欄位僅支援靜態 PNG/JPG 圖片', isError: true);
+        _showToast('僅支援靜態PNG/JPG', isError: true);
         return;
       }
       Uint8List bytes = await file.readAsBytes();
@@ -317,26 +351,45 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
   }
 
   Future<void> _confirmPendingAdjustUpload() async {
+    if (_isLoading || _isApplyingCrop) return;
     if (_pendingTargetKind == 'dynamic' &&
         _pendingImageFile == null &&
         _draftDynamicUrl.isNotEmpty) {
       setState(() {
         _draftSelectedType = 'dynamic';
-        _dynamicScale = _adjustScale;
-        _dynamicOffset = _adjustOffset;
+        _dynamicScale = _adjustScale.clamp(0.8, 2.8);
+        _dynamicOffset = Offset(
+          (_adjustOffset.dx / _previewCanvasSize)
+              .clamp(-_maxNormOffset, _maxNormOffset),
+          (_adjustOffset.dy / _previewCanvasSize)
+              .clamp(-_maxNormOffset, _maxNormOffset),
+        );
         _pendingTargetKind = 'static';
         _adjustScale = 1.0;
         _adjustOffset = Offset.zero;
       });
-      _showToast('已更新動態 PNG 大小與位置，按「確定並返回個人主頁」生效');
+      _showToast('已更新動態頭像設定');
       return;
     }
     final file = _pendingImageFile;
     if (file == null) return;
-    setState(() => _isLoading = true);
+    _isApplyingCrop = true;
     try {
       final bool isDynamicTarget = _pendingTargetKind == 'dynamic';
       final bool isStaticTarget = _pendingTargetKind == 'static';
+
+      Uint8List? uploadBytes = _pendingImageBytes;
+      bool forcePngExt = false;
+      if (!isDynamicTarget) {
+        final Uint8List? bakedBytes = await _captureCroppedPreviewPng();
+        if (bakedBytes != null && bakedBytes.isNotEmpty) {
+          uploadBytes = bakedBytes;
+          forcePngExt = true;
+        }
+      }
+      if (!mounted) return;
+      setState(() => _isLoading = true);
+
       final String folder = isDynamicTarget
           ? '${_currentUserId}_dyn_png'
           : (isStaticTarget
@@ -344,18 +397,24 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
               : '${_currentUserId}_photos');
       final String url = await _uploadToStorage(
         file: file,
-        preloadedBytes: _pendingImageBytes,
+        preloadedBytes: uploadBytes,
         bucket: 'avatars',
         folder: folder,
         defaultExt: 'png',
+        forceDefaultExt: forcePngExt,
       );
       if (url.isNotEmpty && mounted) {
         setState(() {
           if (isDynamicTarget) {
             _draftDynamicUrl = url;
             _draftSelectedType = 'dynamic';
-            _dynamicScale = _adjustScale;
-            _dynamicOffset = _adjustOffset;
+            _dynamicScale = _adjustScale.clamp(0.8, 2.8);
+            _dynamicOffset = Offset(
+              (_adjustOffset.dx / _previewCanvasSize)
+                  .clamp(-_maxNormOffset, _maxNormOffset),
+              (_adjustOffset.dy / _previewCanvasSize)
+                  .clamp(-_maxNormOffset, _maxNormOffset),
+            );
           } else if (isStaticTarget) {
             _draftStaticUrl = url;
             _draftSelectedType = 'static';
@@ -364,22 +423,24 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
           }
           _pendingImageFile = null;
           _pendingImageBytes = null;
+          _pendingTargetKind = 'static';
           _adjustScale = 1.0;
           _adjustOffset = Offset.zero;
         });
-        _showToast('已暫存圖片，按「確定並返回個人主頁」生效');
+        _showToast('已暫存圖片，確定生效');
       }
     } catch (e) {
       debugPrint('❌ 確認上傳圖片失敗: $e');
       _showToast('上傳失敗，請稍後重試', isError: true);
     } finally {
+      _isApplyingCrop = false;
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
   Future<void> _confirmAndSaveAll() async {
     if (_currentUserId.isEmpty) {
-      _showToast('無法取得目前帳號，請重新登入後再試', isError: true);
+      _showToast('請重新登入帳號再試', isError: true);
       return;
     }
     setState(() => _isLoading = true);
@@ -403,18 +464,28 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
       try {
         await _supabase.from('profiles').upsert({
           ...payload,
-          'dynamic_avatar_scale': _dynamicScale,
-          'dynamic_avatar_dx': _dynamicOffset.dx,
-          'dynamic_avatar_dy': _dynamicOffset.dy,
+          'dynamic_avatar_scale': _dynamicScale.clamp(0.8, 2.8),
+          'dynamic_avatar_dx':
+              _dynamicOffset.dx.clamp(-_maxNormOffset, _maxNormOffset),
+          'dynamic_avatar_dy':
+              _dynamicOffset.dy.clamp(-_maxNormOffset, _maxNormOffset),
         });
       } catch (_) {
         await _supabase.from('profiles').upsert(payload);
       }
+      final String activeAvatarUrl =
+          (effectiveType == 'dynamic' && _draftDynamicUrl.isNotEmpty)
+              ? _draftDynamicUrl
+              : _draftStaticUrl;
+      if (activeAvatarUrl.isNotEmpty) {
+        _shared.currentUserAvatarUrl = activeAvatarUrl;
+      }
+      _shared.notifyStateChanged();
       if (!mounted) return;
       Navigator.pop(context, true);
     } catch (e) {
       debugPrint('❌ 儲存頭像與相片失敗: $e');
-      _showToast('儲存失敗，請檢查網路連線', isError: true);
+      _showToast('儲存失敗，請檢查網路', isError: true);
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -427,27 +498,86 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
     if (_pendingImageFile == null && !isDynamicExistingOnly) {
       return const SizedBox.shrink();
     }
+    final bool isPhotoTarget = _pendingTargetKind == 'photo';
+    final bool isDynamicTarget = _pendingTargetKind == 'dynamic';
+    final bool showCirclePreview = !isPhotoTarget && _previewCircle;
+    final double minScale = isDynamicTarget ? 0.8 : 1.0;
+    const double maxScale = 2.8;
+    final double effectiveScale = _adjustScale.clamp(minScale, maxScale);
+
     final Widget contentWidget = isDynamicExistingOnly
-        ? CachedNetworkImage(
-            imageUrl: _draftDynamicUrl,
-            fit: BoxFit.cover,
-            fadeInDuration: Duration.zero,
-            fadeOutDuration: Duration.zero,
-          )
-        : (_pendingImageBytes != null && _pendingImageBytes!.isNotEmpty
-            ? Image.memory(_pendingImageBytes!, fit: BoxFit.cover)
+        ? (kIsWeb
+            ? Image.network(
+                _draftDynamicUrl,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                errorBuilder: (context, error, stackTrace) => const Center(
+                  child: Icon(
+                    Icons.broken_image_outlined,
+                    color: Colors.white38,
+                    size: 28,
+                  ),
+                ),
+              )
             : CachedNetworkImage(
-                imageUrl: _pendingImageFile!.path,
+                imageUrl: _draftDynamicUrl,
                 fit: BoxFit.cover,
                 fadeInDuration: Duration.zero,
                 fadeOutDuration: Duration.zero,
-              ));
-    String titleText = '靜態頭像 PNG 微調（3:4 聊天 / 圓形預覽）';
-    if (_pendingTargetKind == 'dynamic') {
-      titleText = '動態頭像 PNG 大小與位置微調（3:4 / 圓形預覽）';
-    } else if (_pendingTargetKind == 'photo') {
-      titleText = '主頁相片 #${_pendingPhotoIndex + 1} 微調（3:4 卡片 / 圓形預覽）';
+                errorWidget: (context, url, error) => const Center(
+                  child: Icon(
+                    Icons.broken_image_outlined,
+                    color: Colors.white38,
+                    size: 28,
+                  ),
+                ),
+              ))
+        : (_pendingImageBytes != null && _pendingImageBytes!.isNotEmpty
+            ? Image.memory(
+                _pendingImageBytes!,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+              )
+            : (kIsWeb
+                ? Image.network(
+                    _pendingImageFile!.path,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                  )
+                : CachedNetworkImage(
+                    imageUrl: _pendingImageFile!.path,
+                    fit: BoxFit.cover,
+                    fadeInDuration: Duration.zero,
+                    fadeOutDuration: Duration.zero,
+                  )));
+
+    String titleText = '靜態頭像微調（1:1 圓形實景預覽）';
+    if (isDynamicTarget) {
+      titleText = '動態頭像 PNG 大小與位置微調（1:1 圓形實景預覽）';
+    } else if (isPhotoTarget) {
+      titleText = '主頁相片 #${_pendingPhotoIndex + 1} 微調（1:1 正方形實景預覽）';
     }
+
+    final Widget cropCanvas = RepaintBoundary(
+      key: _cropPreviewBoundaryKey,
+      child: SizedBox(
+        width: _previewCanvasSize,
+        height: _previewCanvasSize,
+        child: ClipRect(
+          child: ColoredBox(
+            color: Colors.black,
+            child: Transform.translate(
+              offset: _adjustOffset,
+              child: Transform.scale(
+                scale: effectiveScale,
+                child: SizedBox.expand(child: contentWidget),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
     return Container(
       margin: const EdgeInsets.only(bottom: 20),
       padding: const EdgeInsets.all(14),
@@ -484,64 +614,76 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              ChoiceChip(
-                label:
-                    const Text('3:4 聊天/卡片', style: TextStyle(fontSize: 11.5)),
-                selected: !_previewCircle,
-                selectedColor: _neonBlue.withValues(alpha: 0.25),
-                backgroundColor: Colors.black38,
-                labelStyle: TextStyle(
-                    color: !_previewCircle ? _neonBlue : Colors.white70),
-                side: BorderSide(
-                    color: !_previewCircle ? _neonBlue : Colors.white24),
-                onSelected: (_) => setState(() => _previewCircle = false),
-              ),
-              const SizedBox(width: 8),
-              ChoiceChip(
-                label:
-                    const Text('圓形頭像預覽', style: TextStyle(fontSize: 11.5)),
-                selected: _previewCircle,
-                selectedColor: _neonBlue.withValues(alpha: 0.25),
-                backgroundColor: Colors.black38,
-                labelStyle: TextStyle(
-                    color: _previewCircle ? _neonBlue : Colors.white70),
-                side: BorderSide(
-                    color: _previewCircle ? _neonBlue : Colors.white24),
-                onSelected: (_) => setState(() => _previewCircle = true),
-              ),
-            ],
-          ),
+          if (!isPhotoTarget) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                ChoiceChip(
+                  label: const Text('圓形頭像預覽',
+                      style: TextStyle(fontSize: 11.5)),
+                  selected: _previewCircle,
+                  selectedColor: _neonBlue.withValues(alpha: 0.25),
+                  backgroundColor: Colors.black38,
+                  labelStyle: TextStyle(
+                      color: _previewCircle ? _neonBlue : Colors.white70),
+                  side: BorderSide(
+                      color: _previewCircle ? _neonBlue : Colors.white24),
+                  onSelected: (_) => setState(() => _previewCircle = true),
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: const Text('1:1 正方形預覽',
+                      style: TextStyle(fontSize: 11.5)),
+                  selected: !_previewCircle,
+                  selectedColor: _neonBlue.withValues(alpha: 0.25),
+                  backgroundColor: Colors.black38,
+                  labelStyle: TextStyle(
+                      color: !_previewCircle ? _neonBlue : Colors.white70),
+                  side: BorderSide(
+                      color: !_previewCircle ? _neonBlue : Colors.white24),
+                  onSelected: (_) => setState(() => _previewCircle = false),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 12),
           Center(
             child: GestureDetector(
               onPanUpdate: (details) {
+                const double maxPx = _previewCanvasSize * _maxNormOffset;
                 setState(() {
                   _adjustOffset = Offset(
-                    (_adjustOffset.dx + details.delta.dx).clamp(-90.0, 90.0),
-                    (_adjustOffset.dy + details.delta.dy).clamp(-90.0, 90.0),
+                    (_adjustOffset.dx + details.delta.dx).clamp(-maxPx, maxPx),
+                    (_adjustOffset.dy + details.delta.dy).clamp(-maxPx, maxPx),
                   );
                 });
               },
-              child: Container(
-                width: _previewCircle ? 150 : 144,
-                height: _previewCircle ? 150 : 192,
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  shape: _previewCircle ? BoxShape.circle : BoxShape.rectangle,
-                  borderRadius:
-                      _previewCircle ? null : BorderRadius.circular(12),
-                  border: Border.all(color: _neonBlue, width: 1.8),
-                  color: Colors.black,
-                ),
-                child: Transform.translate(
-                  offset: _adjustOffset,
-                  child: Transform.scale(
-                    scale: _adjustScale,
-                    child: contentWidget,
-                  ),
+              child: SizedBox(
+                width: _previewCanvasSize,
+                height: _previewCanvasSize,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    showCirclePreview
+                        ? ClipOval(child: cropCanvas)
+                        : ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: cropCanvas,
+                          ),
+                    IgnorePointer(
+                      child: Container(
+                        decoration: BoxDecoration(
+                          shape: showCirclePreview
+                              ? BoxShape.circle
+                              : BoxShape.rectangle,
+                          borderRadius: showCirclePreview
+                              ? null
+                              : BorderRadius.circular(12),
+                          border: Border.all(color: _neonBlue, width: 1.8),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -560,16 +702,16 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
                   style: TextStyle(color: Colors.white70, fontSize: 12)),
               Expanded(
                 child: Slider(
-                  value: _adjustScale,
-                  min: 0.8,
-                  max: 2.5,
+                  value: effectiveScale,
+                  min: minScale,
+                  max: maxScale,
                   activeColor: _neonBlue,
                   inactiveColor: Colors.white24,
                   onChanged: (v) => setState(() => _adjustScale = v),
                 ),
               ),
               Text(
-                '${_adjustScale.toStringAsFixed(2)}x',
+                '${effectiveScale.toStringAsFixed(2)}x',
                 style: const TextStyle(color: _neonBlue, fontSize: 12),
               ),
             ],
@@ -587,6 +729,9 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
                       : () => setState(() {
                             _pendingImageFile = null;
                             _pendingImageBytes = null;
+                            _pendingTargetKind = 'static';
+                            _adjustScale = 1.0;
+                            _adjustOffset = Offset.zero;
                           }),
                   child: const Text('取消',
                       style: TextStyle(color: Colors.white70, fontSize: 12.5)),
@@ -681,11 +826,11 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
                     isSelected: _draftSelectedType == 'dynamic',
                     onSelect: () {
                       if (!_isVip) {
-                        _showToast('只有啟用月卡才能使用動態頭像', isError: true);
+                        _showToast('動態頭像需啟用月卡', isError: true);
                         return;
                       }
                       if (_draftDynamicUrl.isEmpty) {
-                        _showToast('請先上傳動態頭像 PNG');
+                        _showToast('請先上傳動態頭像PNG');
                         return;
                       }
                       setState(() => _draftSelectedType = 'dynamic');
@@ -694,6 +839,9 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
                     onAdjust: (_isVip && _draftDynamicUrl.isNotEmpty)
                         ? _openExistingDynamicAdjust
                         : null,
+                    isDynamic: true,
+                    previewScale: _dynamicScale,
+                    previewNormOffset: _dynamicOffset,
                   ),
                 ),
               ],
@@ -729,11 +877,10 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
                         ? CachedNetworkImage(
                             imageUrl: pUrl,
                             fit: BoxFit.cover,
-                            memCacheWidth: 160,
-                            memCacheHeight: 160,
+                            memCacheWidth: 240,
                             fadeInDuration: Duration.zero,
                             fadeOutDuration: Duration.zero,
-                            errorWidget: (_, __, ___) => const Icon(
+                            errorWidget: (context, url, error) => const Icon(
                               Icons.broken_image_outlined,
                               color: Colors.white38,
                               size: 20,
@@ -791,8 +938,50 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
     required VoidCallback onSelect,
     required VoidCallback onUpload,
     VoidCallback? onAdjust,
+    bool isDynamic = false,
+    double previewScale = 1.0,
+    Offset previewNormOffset = Offset.zero,
   }) {
+    const double avatarDiameter = 84.0;
     final bool canShowImage = imageUrl.isNotEmpty;
+    Widget? avatarImageWidget;
+    if (canShowImage) {
+      final Widget rawImg = kIsWeb
+          ? Image.network(
+              imageUrl,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (context, error, stackTrace) => Icon(
+                Icons.person,
+                size: 38,
+                color: _neonBlue.withValues(alpha: 0.6),
+              ),
+            )
+          : CachedNetworkImage(
+              imageUrl: imageUrl,
+              fit: BoxFit.cover,
+              memCacheWidth: isDynamic ? null : 240,
+              fadeInDuration: Duration.zero,
+              fadeOutDuration: Duration.zero,
+              errorWidget: (context, url, error) => Icon(
+                Icons.person,
+                size: 38,
+                color: _neonBlue.withValues(alpha: 0.6),
+              ),
+            );
+      avatarImageWidget = isDynamic
+          ? Transform.translate(
+              offset: Offset(
+                previewNormOffset.dx * avatarDiameter,
+                previewNormOffset.dy * avatarDiameter,
+              ),
+              child: Transform.scale(
+                scale: previewScale.clamp(0.8, 2.8),
+                child: SizedBox.expand(child: rawImg),
+              ),
+            )
+          : SizedBox.expand(child: rawImg);
+    }
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -842,18 +1031,19 @@ class _EditAvatarScreenState extends State<EditAvatarScreen> {
           Stack(
             alignment: Alignment.center,
             children: [
-              CircleAvatar(
-                radius: 42,
-                backgroundColor: const Color(0xFF152436),
-                backgroundImage:
-                    canShowImage ? CachedNetworkImageProvider(imageUrl) : null,
-                child: !canShowImage
-                    ? Icon(
+              ClipOval(
+                child: Container(
+                  width: avatarDiameter,
+                  height: avatarDiameter,
+                  color: const Color(0xFF152436),
+                  alignment: Alignment.center,
+                  child: avatarImageWidget ??
+                      Icon(
                         Icons.person,
                         size: 38,
                         color: _neonBlue.withValues(alpha: 0.6),
-                      )
-                    : null,
+                      ),
+                ),
               ),
               if (isLocked)
                 Container(

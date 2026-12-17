@@ -19,6 +19,9 @@ dependencies:
   shared_preferences: ^2.3.3
   crypto: ^3.0.6
   lottie: ^3.1.2
+  geolocator: ^13.0.2
+  url_launcher: ^6.3.1
+  http: ^1.2.2
 
 dev_dependencies:
   flutter_test:
@@ -44,6 +47,20 @@ flutter:
     - assets/images/sport/
     - assets/images/training/
     - assets/images/travel/
+    - assets/chahua_avatar/stages/
+    - assets/chahua_avatar/shared_face/
+    - assets/chahua_avatar/female/rig/
+    - assets/chahua_avatar/female/outfit_01/
+    - assets/chahua_avatar/female/outfit_02/
+    - assets/chahua_avatar/female/outfit_03/
+    - assets/chahua_avatar/female/outfit_04/
+    - assets/chahua_avatar/male/rig/
+    - assets/chahua_avatar/male/outfit_01/
+    - assets/chahua_avatar/male/outfit_02/
+    - assets/chahua_avatar/male/outfit_03/
+    - assets/chahua_avatar/male/outfit_04/
+    - assets/chahua_shop/rooms/
+    - assets/chahua_shop/furniture/
 
 flutter_launcher_icons:
   android: false

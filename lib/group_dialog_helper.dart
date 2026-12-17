@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_shared_state.dart';
 import 'group_detail_screen.dart';
 import 'group_member_list_screen.dart';
+import 'services/location_service.dart';
 
 // -----------------------------------------------------------------------------
 // 群組詳情頁彈窗與選單集中收納模組 (group_dialog_helper.dart)
@@ -36,11 +37,10 @@ class GroupDialogHelper {
     bool isError = false,
   }) {
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(text, style: const TextStyle(fontWeight: _thinWeight)),
-        backgroundColor: isError ? Colors.redAccent : const Color(0xFF0E3A4A),
-      ),
+    AppSharedState.instance.showTechBanner(
+      text,
+      accentColor:
+          isError ? const Color(0xFFFF4B2B) : const Color(0xFF00E5FF),
     );
   }
 
@@ -124,7 +124,7 @@ class GroupDialogHelper {
         onApproved,
   }) {
     if (!isHostOrAdmin) {
-      _showSnack(context, '入群批核與管理員權限僅限群主與管理員操作', isError: true);
+      _showSnack(context, '僅限群主與管理員操作', isError: true);
       return;
     }
 
@@ -331,7 +331,7 @@ class GroupDialogHelper {
                                 ElevatedButton(
                                   onPressed: () {
                                     if (workingCount >= currentMaxMembers) {
-                                      _showSnack(context, '已達群組人數上限，請先調高上限',
+                                      _showSnack(context, '已達群組人數上限',
                                           isError: true);
                                       return;
                                     }
@@ -377,7 +377,7 @@ class GroupDialogHelper {
                                       members: workingMembers,
                                       enrolledCount: workingCount,
                                     );
-                                    _showSnack(context, '已批准 $name 加入本群');
+                                    _showSnack(context, '已批准 $name 加入');
                                   },
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: const Color(0xFF13384C),
@@ -455,7 +455,7 @@ class GroupDialogHelper {
     }
     buffer.write('點擊加入精彩組局，期待你的出席！');
     Clipboard.setData(ClipboardData(text: buffer.toString()));
-    _showSnack(context, '已複製完整組局活動文案，可直接貼上至微信／IG／群組！');
+    _showSnack(context, '已複製完整活動文案');
   }
 
   // 3. 快速編輯活動詳情彈窗
@@ -604,7 +604,7 @@ class GroupDialogHelper {
                 final nextRemark = remarkCtrl.text.trim();
                 onSaved(nextName, nextVenue, nextTime, nextRemark);
                 Navigator.pop(dialogContext);
-                _showSnack(context, '活動資訊已成功更新！');
+                _showSnack(context, '活動資訊已更新');
               },
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF13384C),
@@ -632,6 +632,9 @@ class GroupDialogHelper {
     required String district,
     required String currentVenueName,
     required String currentAddress,
+    double? latitude,
+    double? longitude,
+    VoidCallback? onEditLocation,
     required String currentFeeDescription,
     required int enrolledCount,
     required int currentMaxMembers,
@@ -794,6 +797,9 @@ class GroupDialogHelper {
                       district: district,
                       venueName: currentVenueName,
                       address: currentAddress,
+                      latitude: latitude,
+                      longitude: longitude,
+                      onEditLocation: isHostOrAdmin ? onEditLocation : null,
                     );
                   },
                 ),
@@ -821,8 +827,7 @@ class GroupDialogHelper {
                   onTap: () {
                     Navigator.pop(sheetContext);
                     if (!isHostOrAdmin) {
-                      _showSnack(context, '快速編輯活動詳情僅限群主與管理員操作',
-                          isError: true);
+                      _showSnack(context, '僅限群主與管理員編輯', isError: true);
                       return;
                     }
                     showEditActivityDialog(
@@ -866,7 +871,7 @@ class GroupDialogHelper {
     final bool isHostOrAdmin =
         currentRole == GroupRole.host || currentRole == GroupRole.admin;
     if (!isHost) {
-      _showSnack(context, '群主組局管理中心僅限群主進入', isError: true);
+      _showSnack(context, '管理中心僅限群主進入', isError: true);
       return;
     }
 
@@ -986,7 +991,7 @@ class GroupDialogHelper {
                           onTap: () {
                             Navigator.pop(sheetContext);
                             if (!isHostOrAdmin) {
-                              _showSnack(context, '入群批核與管理員權限僅限群主與管理員進入',
+                              _showSnack(context, '僅限群主與管理員進入',
                                   isError: true);
                               return;
                             }
@@ -1303,7 +1308,7 @@ class GroupDialogHelper {
                         : feeCtrl.text.trim();
                     onSave(tempMaxMembers, tempAgeRange, nextFee);
                     Navigator.pop(dialogContext);
-                    _showSnack(context, '人數上限與活動規則已更新！');
+                    _showSnack(context, '活動規則已更新');
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF13384C),
@@ -1470,7 +1475,7 @@ class GroupDialogHelper {
                 if (newName.isNotEmpty) {
                   onSaved(newName);
                   Navigator.pop(dialogContext);
-                  _showSnack(context, '群組暱稱已更新為：$newName');
+                  _showSnack(context, '群暱稱已更新：$newName');
                 }
               },
               style: ElevatedButton.styleFrom(
@@ -1571,7 +1576,7 @@ class GroupDialogHelper {
                   onTap: () {
                     onThemeChanged(theme);
                     Navigator.pop(dialogContext);
-                    _showSnack(context, '已套用個人聊天背景主題：$theme');
+                    _showSnack(context, '已套用背景：$theme');
                   },
                 );
               }),
@@ -1766,7 +1771,7 @@ class GroupDialogHelper {
                 );
                 Navigator.pop(dialogContext);
                 onCleared();
-                _showSnack(context, '已清空「$groupName」群組聊天室紀錄');
+                _showSnack(context, '已清空群組聊天紀錄');
               },
               style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
               child: const Text('確認清空',
@@ -1895,7 +1900,7 @@ class GroupDialogHelper {
                           ),
                         ),
                         onPressed: () {
-                          _showSnack(context, '已附加聊天截圖證據！');
+                          _showSnack(context, '已附加截圖證據');
                         },
                         icon: const Icon(
                           Icons.camera_alt_outlined,
@@ -1938,7 +1943,7 @@ class GroupDialogHelper {
                   ),
                   onPressed: () {
                     Navigator.pop(dialogContext);
-                    _showSnack(context, '已成功提交檢舉！我們將在 48 小時內調查並嚴正處理。');
+                    _showSnack(context, '已提交檢舉，盡快處理');
                   },
                   child: const Text(
                     '提交檢舉',
@@ -2095,7 +2100,7 @@ class GroupDialogHelper {
             ElevatedButton(
               onPressed: () {
                 Navigator.pop(dialogContext);
-                _showSnack(context, '已成功複製群組邀請連結！');
+                _showSnack(context, '已複製群組邀請連結');
               },
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF13384C),
@@ -2116,7 +2121,7 @@ class GroupDialogHelper {
     required bool isHostOrAdmin,
   }) {
     if (!isHostOrAdmin) {
-      _showSnack(context, '線下活動掃碼簽到僅限群主與管理員開啟', isError: true);
+      _showSnack(context, '簽到僅限群主與管理員', isError: true);
       return;
     }
     showDialog(
@@ -2264,7 +2269,7 @@ class GroupDialogHelper {
     required ValueChanged<String> onSaveNotice,
   }) {
     if (!isHostOrAdmin) {
-      _showSnack(context, '編輯群組公告僅限群主與管理員操作', isError: true);
+      _showSnack(context, '僅限群主與管理員編輯', isError: true);
       return;
     }
     final noticeController = TextEditingController(text: noticeText);
@@ -2316,7 +2321,7 @@ class GroupDialogHelper {
                 final newNotice = noticeController.text;
                 onSaveNotice(newNotice);
                 Navigator.pop(dialogContext);
-                _showSnack(context, '群組公告已更新！');
+                _showSnack(context, '群組公告已更新');
               },
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF13384C),
@@ -2393,110 +2398,18 @@ class GroupDialogHelper {
     required String district,
     required String venueName,
     required String address,
+    double? latitude,
+    double? longitude,
+    VoidCallback? onEditLocation,
   }) {
-    showDialog(
+    LocationService.showNavigationDialog(
       context: context,
-      builder: (dialogContext) => DefaultTextStyle.merge(
-        style: const TextStyle(fontWeight: _thinWeight),
-        child: AlertDialog(
-          backgroundColor: _bgDialog,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: BorderSide(color: _neonCyan.withValues(alpha: 0.4)),
-          ),
-          title: const Row(
-            children: [
-              FaIcon(
-                FontAwesomeIcons.locationDot,
-                color: _neonCyan,
-                size: 18,
-              ),
-              SizedBox(width: 8),
-              Text(
-                '活動地點導航與複製',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 15,
-                  fontWeight: _thinWeight,
-                ),
-              ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '$city · $district - $venueName',
-                style: const TextStyle(
-                  color: _neonCyan,
-                  fontSize: 12,
-                  fontWeight: _thinWeight,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                address,
-                style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 13,
-                    fontWeight: _thinWeight),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: address));
-                        Navigator.pop(dialogContext);
-                        _showSnack(context, '已成功複製詳細地址！');
-                      },
-                      icon: const Icon(Icons.copy, size: 16),
-                      label: const Text('一鍵複製地址',
-                          style: TextStyle(fontWeight: _thinWeight)),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF13384C),
-                        side: const BorderSide(color: _neonCyan),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () {
-                        Navigator.pop(dialogContext);
-                        _showSnack(context, '正在調用手機地圖導航...');
-                      },
-                      icon: const Icon(Icons.map, size: 16, color: _brightCyan),
-                      label: const Text(
-                        '開啟地圖導航',
-                        style: TextStyle(
-                            color: Colors.white, fontWeight: _thinWeight),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        side: BorderSide(
-                            color: _neonCyan.withValues(alpha: 0.35)),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('關閉',
-                  style: TextStyle(color: _neonCyan, fontWeight: _thinWeight)),
-            ),
-          ],
-        ),
-      ),
+      title: venueName.trim().isNotEmpty ? venueName.trim() : '活動地點導航',
+      subtitle: '$city · $district',
+      address: address,
+      latitude: latitude,
+      longitude: longitude,
+      onEditLocation: onEditLocation,
     );
   }
 }

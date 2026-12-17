@@ -1,13 +1,11 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_shared_state.dart';
 import 'auth_screen.dart';
 import 'chat_detail_screen.dart';
 import 'group_detail_screen.dart';
 import 'other_user_profile_screen.dart';
-import 'ranking_screen.dart';
 
 class FriendsListScreen extends StatefulWidget {
   const FriendsListScreen({super.key});
@@ -293,6 +291,7 @@ class _FriendsListScreenState extends State<FriendsListScreen>
 
   Future<void> _renewFriendWithMonthlyCard(Map friend, String displayName) async {
     if (!await _ensureLoggedIn('請先登入或註冊以續約好友效期')) return;
+    if (_isDisposed || !mounted) return;
     final String uid = (friend['id'] ?? '').toString().trim();
     if (_shared.monthlyCardDays < 30) {
       _notifyTech('月卡天數不足', accentColor: _neonYellow);
@@ -956,16 +955,9 @@ class _FriendsListScreenState extends State<FriendsListScreen>
     }
   }
 
-  void _navigateToRanking(BuildContext context) async {
-    if (!await _ensureLoggedIn('請先登入或註冊以查看排行榜')) return;
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => const RankingScreen()),
-    );
-  }
-
   void _openDirectChat(BuildContext context, String targetName) async {
     if (!await _ensureLoggedIn('請先登入或註冊以發起私聊')) return;
+    if (_isDisposed || !context.mounted) return;
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -982,6 +974,7 @@ class _FriendsListScreenState extends State<FriendsListScreen>
   void _openUserProfile(
       BuildContext context, String targetKeyOrName, String relation) async {
     if (!await _ensureLoggedIn('請先登入或註冊以查看個人主頁')) return;
+    if (_isDisposed || !context.mounted) return;
     _seedFromLocalCache();
     Navigator.push(
       context,
@@ -1001,6 +994,7 @@ class _FriendsListScreenState extends State<FriendsListScreen>
 
   void _openGroupItemDetail(BuildContext context, Map grp) async {
     if (!await _ensureLoggedIn('請先登入或註冊以查看群組詳情')) return;
+    if (_isDisposed || !context.mounted) return;
     final String grpName = (grp['name'] ?? '群組').toString();
     final Map raw = (grp['rawGroup'] is Map) ? (grp['rawGroup'] as Map) : {};
     Navigator.push(
@@ -1035,6 +1029,7 @@ class _FriendsListScreenState extends State<FriendsListScreen>
 
   void _onTapPaidFriendSlot(int paidIndex) async {
     if (!await _ensureLoggedIn('請先登入或註冊以開啟好友格位')) return;
+    if (_isDisposed || !mounted) return;
     if (_isUnlockingSlot || _isDisposed || _paidSlotsUnlocked[paidIndex] == true) {
       return;
     }
@@ -1149,6 +1144,7 @@ class _FriendsListScreenState extends State<FriendsListScreen>
   void _showFriendQuickSheet(
       BuildContext context, String targetKeyOrName, String relation) async {
     if (!await _ensureLoggedIn('請先登入或註冊以管理好友')) return;
+    if (_isDisposed || !context.mounted) return;
     showModalBottomSheet(
       context: context,
       backgroundColor: const Color(0xFF151C2B),
@@ -1337,12 +1333,6 @@ class _FriendsListScreenState extends State<FriendsListScreen>
                 color: _neonBlue.withValues(alpha: 0.25), height: 1),
           ),
           actions: [
-            IconButton(
-              onPressed: () => _navigateToRanking(context),
-              icon: const FaIcon(FontAwesomeIcons.trophy,
-                  color: _neonYellow, size: 18),
-              tooltip: '四大排行榜',
-            ),
             IconButton(
               onPressed: () async {
                 if (!await _ensureLoggedIn('請先登入或註冊以搜尋好友')) return;

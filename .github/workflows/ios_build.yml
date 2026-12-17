@@ -65,8 +65,22 @@ jobs:
           KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
           ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
         run: |
+          # Preserve custom PULSE AppIcon.appiconset before regenerating ios/
+          if [ ! -f ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png ]; then
+            echo "ERROR: PULSE AppIcon.appiconset is missing!"
+            exit 1
+          fi
+          rm -rf "$RUNNER_TEMP/ios_backup"
+          mkdir -p "$RUNNER_TEMP/ios_backup"
+          cp -R ios/Runner/Assets.xcassets/AppIcon.appiconset "$RUNNER_TEMP/ios_backup/AppIcon.appiconset"
+
           rm -rf ios
           flutter create --platforms=ios --org com.projectpulse .
+
+          # Restore custom PULSE AppIcon.appiconset so Apple never sees placeholder Flutter icons
+          rm -rf ios/Runner/Assets.xcassets/AppIcon.appiconset
+          cp -R "$RUNNER_TEMP/ios_backup/AppIcon.appiconset" ios/Runner/Assets.xcassets/AppIcon.appiconset
+
           flutter pub get
           flutter build ios --release --no-codesign --build-name=1.0.0 --build-number=${{ github.run_number }}
           if [ -f ios/Podfile ]; then
@@ -76,18 +90,57 @@ jobs:
           fi
 
           python3 -c '
+          import re
           plist_path = "ios/Runner/Info.plist"
           with open(plist_path, "r", encoding="utf-8") as f:
               content = f.read()
 
+          # Ensure Home Screen display name is PULSE (not My Social App)
+          content = re.sub(
+              r"(<key>CFBundleDisplayName</key>\s*<string>)[^<]*(</string>)",
+              r"\1PULSE\2",
+              content,
+          )
+
           target = "<key>CFBundleDevelopmentRegion</key>"
-          permissions = """<key>NSPhotoLibraryUsageDescription</key>
-          <string>PULSE 需要存取相簿以更換使用者個人頭像及上傳活動聚會照片。</string>
-          <key>NSCameraUsageDescription</key>
-          <string>PULSE 需要相機權限以拍攝並上傳活動聚會照片。</string>
-          """
-          if "<key>NSPhotoLibraryUsageDescription</key>" not in content:
-              content = content.replace(target, permissions + target, 1)
+          entries = [
+              (
+                  "<key>NSLocationWhenInUseUsageDescription</key>",
+                  "\t<key>NSLocationWhenInUseUsageDescription</key>\n"
+                  "\t<string>用於取得您目前位置以設定活動地點、在聊天中分享位置及開啟地圖導航。</string>\n",
+              ),
+              (
+                  "<key>NSPhotoLibraryUsageDescription</key>",
+                  "\t<key>NSPhotoLibraryUsageDescription</key>\n"
+                  "\t<string>PULSE 需要存取相簿以更換使用者個人頭像、動態照片、活動封面及聊天圖片。</string>\n",
+              ),
+              (
+                  "<key>NSCameraUsageDescription</key>",
+                  "\t<key>NSCameraUsageDescription</key>\n"
+                  "\t<string>PULSE 需要相機權限以拍攝並上傳活動聚會照片及聊天圖片。</string>\n",
+              ),
+              (
+                  "<key>NSMicrophoneUsageDescription</key>",
+                  "\t<key>NSMicrophoneUsageDescription</key>\n"
+                  "\t<string>PULSE 需要麥克風權限以錄製或選取附帶音訊的活動與動態短片。</string>\n",
+              ),
+              (
+                  "<key>LSApplicationQueriesSchemes</key>",
+                  "\t<key>LSApplicationQueriesSchemes</key>\n"
+                  "\t<array>\n"
+                  "\t\t<string>comgooglemaps</string>\n"
+                  "\t\t<string>maps</string>\n"
+                  "\t\t<string>https</string>\n"
+                  "\t\t<string>http</string>\n"
+                  "\t</array>\n",
+              ),
+          ]
+          inject_block = ""
+          for key_tag, snippet in entries:
+              if key_tag not in content:
+                  inject_block += snippet
+          if inject_block and target in content:
+              content = content.replace(target, inject_block + "\t" + target, 1)
 
           with open(plist_path, "w", encoding="utf-8") as f:
               f.write(content)

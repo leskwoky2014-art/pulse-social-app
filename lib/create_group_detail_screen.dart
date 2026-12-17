@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import 'auth_screen.dart';
 import 'group_detail_screen.dart';
 import 'group_media_editor_screen.dart';
 import 'main.dart';
+import 'services/location_service.dart';
 
 class CreateGroupDetailScreen extends StatefulWidget {
   final String selectedDate;
@@ -78,6 +80,7 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
   String _pickedCoverPath = '';
   String _pickedCoverName = '';
   Uint8List? _pickedCoverBytes;
+  bool _pickedCoverIsBakedPng = false;
   double _coverScale = 1.0;
   Offset _coverOffset = Offset.zero;
 
@@ -85,6 +88,9 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
   String _pickedVideoName = '';
   double _videoScale = 1.0;
   Offset _videoOffset = Offset.zero;
+  double? _pickedLatitude;
+  double? _pickedLongitude;
+  String _coordBoundAddress = '';
 
   @override
   void dispose() {
@@ -231,10 +237,18 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
       ),
     );
     if (rawResult is GroupMediaEditorResult && mounted) {
-      final Uint8List? nextCoverBytes = rawResult.coverBytes ??
-          (kIsWeb && rawResult.coverFile != null
-              ? await rawResult.coverFile!.readAsBytes()
-              : _pickedCoverBytes);
+      final bool isNewCoverFile = rawResult.coverFile != null &&
+          rawResult.coverFile!.path != _pickedCoverPath;
+      Uint8List? nextCoverBytes;
+      if (rawResult.coverBytes != null && rawResult.coverBytes!.isNotEmpty) {
+        nextCoverBytes = rawResult.coverBytes;
+      } else if (kIsWeb && rawResult.coverFile != null) {
+        nextCoverBytes = await rawResult.coverFile!.readAsBytes();
+      } else if (isNewCoverFile) {
+        nextCoverBytes = null;
+      } else {
+        nextCoverBytes = _pickedCoverBytes;
+      }
       if (!mounted) return;
       setState(() {
         if (rawResult.coverFile != null) {
@@ -242,6 +256,11 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
           _pickedCoverPath = rawResult.coverFile!.path;
           _pickedCoverName = rawResult.coverName;
           _pickedCoverBytes = nextCoverBytes;
+          if (rawResult.coverIsBakedPng) {
+            _pickedCoverIsBakedPng = true;
+          } else if (isNewCoverFile) {
+            _pickedCoverIsBakedPng = false;
+          }
         }
         _coverScale = rawResult.coverScale;
         _coverOffset = rawResult.coverOffset;
@@ -257,26 +276,39 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
 
   Future<String> _uploadMediaToSupabaseStorage({
     required XFile? file,
+    Uint8List? preloadedBytes,
     required String bucket,
     required String folder,
     required String defaultExt,
+    bool forceDefaultExt = false,
     bool isVideo = false,
   }) async {
-    if (file == null) return '';
-    final String sourcePath = isVideo
+    final bool hasPreloadedBytes =
+        preloadedBytes != null && preloadedBytes.isNotEmpty;
+    if (file == null && !hasPreloadedBytes) return '';
+    final String sourcePath = (isVideo && file != null)
         ? await _shared.optimizeSquareVideoForUpload(file.path)
-        : file.path;
-    final String lower = '${file.name} $sourcePath'.toLowerCase();
+        : (file?.path ?? '');
     String ext = defaultExt;
-    for (var candidate in ['jpg', 'jpeg', 'png', 'webp', 'mp4', 'mov', 'webm']) {
-      if (lower.contains('.$candidate')) {
-        ext = candidate;
-        break;
+    if (!forceDefaultExt) {
+      final String lower = '${file?.name ?? ''} $sourcePath'.toLowerCase();
+      for (var candidate in ['jpg', 'jpeg', 'png', 'webp', 'mp4', 'mov', 'webm']) {
+        if (lower.contains('.$candidate')) {
+          ext = candidate;
+          break;
+        }
       }
     }
     final String storagePath =
         '$folder/${DateTime.now().microsecondsSinceEpoch}.$ext';
-    if (kIsWeb) {
+    if (hasPreloadedBytes) {
+      await _supabase.storage.from(bucket).uploadBinary(
+            storagePath,
+            preloadedBytes,
+            fileOptions: const FileOptions(upsert: true),
+          );
+    } else if (kIsWeb) {
+      if (file == null) return '';
       final Uint8List bytes = await file.readAsBytes();
       if (bytes.isEmpty) return '';
       await _supabase.storage.from(bucket).uploadBinary(
@@ -298,14 +330,14 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
   }
 
   Widget _buildCoverPreviewWidget() {
+    if (_pickedCoverBytes != null && _pickedCoverBytes!.isNotEmpty) {
+      return Image.memory(
+        _pickedCoverBytes!,
+        fit: BoxFit.cover,
+        errorBuilder: (c, e, s) => const SizedBox.shrink(),
+      );
+    }
     if (kIsWeb) {
-      if (_pickedCoverBytes != null && _pickedCoverBytes!.isNotEmpty) {
-        return Image.memory(
-          _pickedCoverBytes!,
-          fit: BoxFit.cover,
-          errorBuilder: (c, e, s) => const SizedBox.shrink(),
-        );
-      }
       if (_pickedCoverPath.isNotEmpty) {
         return Image.network(
           _pickedCoverPath,
@@ -365,6 +397,7 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
     required String coverUrl,
     required String videoUrl,
     required bool includeMediaColumns,
+    bool includeCoordinates = true,
   }) {
     final String remark = _remarkController.text.trim();
     final String creatorId = _currentUserId;
@@ -410,6 +443,12 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
       payload['video_scale'] = _videoScale;
       payload['video_offset_x'] = _videoOffset.dx;
       payload['video_offset_y'] = _videoOffset.dy;
+    }
+    if (includeCoordinates &&
+        _pickedLatitude != null &&
+        _pickedLongitude != null) {
+      payload['latitude'] = _pickedLatitude;
+      payload['longitude'] = _pickedLongitude;
     }
     return payload;
   }
@@ -480,13 +519,16 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
     String coverUrl = '';
     String videoUrl = '';
     try {
-      if (_pickedCoverFile != null) {
+      if (_pickedCoverFile != null ||
+          (_pickedCoverBytes != null && _pickedCoverBytes!.isNotEmpty)) {
         try {
           coverUrl = await _uploadMediaToSupabaseStorage(
             file: _pickedCoverFile,
+            preloadedBytes: _pickedCoverBytes,
             bucket: 'group-covers',
             folder: _currentUserId,
-            defaultExt: 'jpg',
+            defaultExt: _pickedCoverIsBakedPng ? 'png' : 'jpg',
+            forceDefaultExt: _pickedCoverIsBakedPng,
             isVideo: false,
           );
         } catch (e) {
@@ -515,22 +557,45 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
         coverUrl: coverUrl,
         videoUrl: videoUrl,
         includeMediaColumns: true,
+        includeCoordinates: true,
       );
       try {
         await _supabase.from('groups').insert(payloadWithMedia);
       } catch (_) {
-        final fallbackPayload = _buildNewGroupPayload(
-          groupId: groupId,
-          displayGroupName: displayGroupName,
-          displayVenueName: displayVenueName,
-          displayAddress: displayAddress,
-          displayStartTime: displayStartTime,
-          coverUrl: '',
-          videoUrl: '',
-          includeMediaColumns: false,
-        );
-        await _supabase.from('groups').insert(fallbackPayload);
+        try {
+          final payloadNoCoords = _buildNewGroupPayload(
+            groupId: groupId,
+            displayGroupName: displayGroupName,
+            displayVenueName: displayVenueName,
+            displayAddress: displayAddress,
+            displayStartTime: displayStartTime,
+            coverUrl: coverUrl,
+            videoUrl: videoUrl,
+            includeMediaColumns: true,
+            includeCoordinates: false,
+          );
+          await _supabase.from('groups').insert(payloadNoCoords);
+        } catch (_) {
+          final fallbackPayload = _buildNewGroupPayload(
+            groupId: groupId,
+            displayGroupName: displayGroupName,
+            displayVenueName: displayVenueName,
+            displayAddress: displayAddress,
+            displayStartTime: displayStartTime,
+            coverUrl: '',
+            videoUrl: '',
+            includeMediaColumns: false,
+            includeCoordinates: false,
+          );
+          await _supabase.from('groups').insert(fallbackPayload);
+        }
       }
+      unawaited(_shared.sendSameCityActivityNotification(
+        groupId: groupId,
+        groupName: displayGroupName,
+        city: widget.selectedCity,
+        district: widget.selectedDistrict,
+      ));
       try {
         await _supabase.from('chat_messages').insert({
           'id': 'sys_welcome_$groupId',
@@ -573,50 +638,30 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
     }
   }
 
-  void _openMapPicker() {
-    showDialog(
+  Future<void> _openMapPicker() async {
+    final PickedLocation? picked = await LocationService.showLocationPickerSheet(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF141824),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: _neonCyan.withValues(alpha: 0.45)),
-        ),
-        title: const Text(
-          '地圖定位',
-          style: TextStyle(
-            color: _neonCyan,
-            fontSize: 16,
-            fontWeight: _thinWeight,
-          ),
-        ),
-        content: Text(
-          '已開啟 ${widget.selectedCity} (${widget.selectedDistrict}) 地圖定位功能',
-          style: const TextStyle(
-            color: Colors.white70,
-            fontSize: 13,
-            fontWeight: _thinWeight,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              setState(() {
-                _addressController.text =
-                    '${widget.selectedCity}${widget.selectedDistrict}熱門商圈核心地標';
-              });
-              Navigator.pop(context);
-            },
-            child: const Text(
-              '帶入定位地址',
-              style: TextStyle(
-                color: _neonCyan,
-                fontWeight: _thinWeight,
-              ),
-            ),
-          ),
-        ],
-      ),
+      sheetTitle: '設定活動地點與真實定位',
+      confirmLabel: '套用活動定位',
+      cityBias: widget.selectedCity,
+      initialTitle: _venueNameController.text.trim(),
+      initialAddress: _addressController.text.trim(),
+      initialLatitude: _pickedLatitude,
+      initialLongitude: _pickedLongitude,
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (picked.title.trim().isNotEmpty) {
+        _venueNameController.text = picked.title.trim();
+      }
+      _addressController.text = picked.address.trim();
+      _pickedLatitude = picked.latitude;
+      _pickedLongitude = picked.longitude;
+      _coordBoundAddress = picked.hasCoordinates ? picked.address.trim() : '';
+    });
+    _shared.showTechBanner(
+      picked.hasCoordinates ? '已記錄活動真實座標與地址' : '已帶入活動地點地址',
+      accentColor: _neonCyan,
     );
   }
 
@@ -832,12 +877,62 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
         const SizedBox(height: 8),
         TextField(
           controller: _addressController,
+          onChanged: (value) {
+            if (_pickedLatitude == null && _pickedLongitude == null) return;
+            final String clean = value.trim();
+            final bool stillMatchesBound = _coordBoundAddress.isNotEmpty &&
+                clean.isNotEmpty &&
+                clean.startsWith(_coordBoundAddress);
+            if (!stillMatchesBound) {
+              setState(() {
+                _pickedLatitude = null;
+                _pickedLongitude = null;
+                _coordBoundAddress = '';
+              });
+            }
+          },
           style: const TextStyle(
               color: Colors.white, fontSize: 13.5, fontWeight: _thinWeight),
           decoration: _techInputDecoration(
-            hintText: '點擊右上方「地圖定位」快速帶入地址',
+            hintText: '點擊右上方「地圖定位」取得真實座標與地址',
           ),
         ),
+        if (_pickedLatitude != null && _pickedLongitude != null) ...[
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              const Icon(Icons.gps_fixed_rounded, color: _neonCyan, size: 13),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  '已記錄 GPS 座標：${_pickedLatitude!.toStringAsFixed(5)}, ${_pickedLongitude!.toStringAsFixed(5)}',
+                  style: const TextStyle(
+                    color: _brightCyan,
+                    fontSize: 11,
+                    fontWeight: _thinWeight,
+                  ),
+                ),
+              ),
+              GestureDetector(
+                onTap: () {
+                  setState(() {
+                    _pickedLatitude = null;
+                    _pickedLongitude = null;
+                    _coordBoundAddress = '';
+                  });
+                },
+                child: const Text(
+                  '清除座標',
+                  style: TextStyle(
+                    color: Colors.white54,
+                    fontSize: 11,
+                    fontWeight: _thinWeight,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 16),
         Row(
           children: [
@@ -1503,6 +1598,8 @@ class _CreateGroupDetailScreenState extends State<CreateGroupDetailScreen> {
                         groupName: displayGroupName,
                         venueName: displayVenueName,
                         address: displayAddress,
+                        latitude: _pickedLatitude,
+                        longitude: _pickedLongitude,
                         date: widget.selectedDate,
                         startTime: displayStartTime,
                         city: widget.selectedCity,

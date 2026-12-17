@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_shared_state.dart';
 import 'main.dart';
@@ -18,7 +17,6 @@ class _AuthScreenState extends State<AuthScreen> {
   static const Color _neonYellow = Color(0xFFFFF01F);
   static const Color _neonRed = Color(0xFFFF4B2B);
   static const FontWeight _thinWeight = FontWeight.w300;
-  static const String _oauthRedirectUrl = 'io.supabase.mysocialapp://login-callback';
 
   final SupabaseClient _supabase = Supabase.instance.client;
   final AppSharedState _shared = AppSharedState.instance;
@@ -242,85 +240,6 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
-  Future<void> _handleOAuthLogin(String providerLabel) async {
-    if (!_agreeToPolicy) {
-      _showToast('請先勾選同意服務條款與隱私政策', isError: true);
-      return;
-    }
-    setState(() => _isLoading = true);
-    try {
-      final OAuthProvider provider = providerLabel.toLowerCase() == 'apple'
-          ? OAuthProvider.apple
-          : OAuthProvider.google;
-      final bool launched = await _supabase.auth.signInWithOAuth(
-        provider,
-        redirectTo: kIsWeb ? null : _oauthRedirectUrl,
-      );
-      if (!launched) {
-        _showToast('無法啟動 $providerLabel 登入流程', isError: true);
-        return;
-      }
-      User? authUser = _supabase.auth.currentUser;
-      if (authUser == null) {
-        try {
-          final authState = await _supabase.auth.onAuthStateChange
-              .firstWhere((ev) => ev.session?.user != null)
-              .timeout(const Duration(seconds: 25));
-          authUser = authState.session?.user;
-        } catch (_) {
-          authUser = _supabase.auth.currentUser;
-        }
-      }
-      if (authUser == null || authUser.id.trim().isEmpty) {
-        _showToast('尚未完成 $providerLabel 授權，請稍後重試', isError: true);
-        return;
-      }
-      final String oauthUid = authUser.id.trim();
-      final Map<String, dynamic> meta = authUser.userMetadata ?? const {};
-      final String metaName = (meta['full_name'] ??
-              meta['name'] ??
-              meta['nickname'] ??
-              authUser.email?.split('@').first ??
-              '$providerLabel 用戶')
-          .toString()
-          .trim();
-      final String metaAvatar =
-          (meta['avatar_url'] ?? meta['picture'] ?? '').toString().trim();
-      final existingProfile = await _supabase
-          .from('profiles')
-          .select()
-          .eq('id', oauthUid)
-          .maybeSingle();
-      if (existingProfile == null) {
-        await _supabase.from('profiles').upsert({
-          'id': oauthUid,
-          'nickname': metaName.isNotEmpty ? metaName : '$providerLabel 用戶',
-          'gender': '男',
-          'city': '香港',
-          'birth_date': '1998-09-29',
-          'zodiac': '天秤',
-          'chinese_zodiac': '屬虎',
-          if (metaAvatar.isNotEmpty) 'avatar_url': metaAvatar,
-          'created_at': DateTime.now().toUtc().toIso8601String(),
-        });
-      }
-      final String resolvedName =
-          ((existingProfile?['nickname'] ?? metaName) as String).trim();
-      await _completeSignInAndNavigate(
-        oauthUid,
-        resolvedName.isNotEmpty ? resolvedName : '$providerLabel 用戶',
-      );
-    } on AuthException catch (e) {
-      debugPrint('❌ $providerLabel OAuth 驗證失敗: ${e.message}');
-      _showToast('$providerLabel 登入失敗: ${e.message}', isError: true);
-    } catch (e) {
-      debugPrint('❌ $providerLabel 登入連線錯誤: $e');
-      _showToast('$providerLabel 登入連線失敗，請檢查 Supabase 設定', isError: true);
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
   void _quickSwitch(String testId, String testName, String gender) {
     _usernameController.text = testId;
     _nicknameController.text = testName;
@@ -475,92 +394,6 @@ class _AuthScreenState extends State<AuthScreen> {
                   style: const TextStyle(color: Colors.white54, fontSize: 12),
                 ),
                 const SizedBox(height: 24),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          foregroundColor: Colors.black,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          elevation: 0,
-                        ),
-                        onPressed: _isLoading
-                            ? null
-                            : () => _handleOAuthLogin('Apple'),
-                        icon: const FaIcon(FontAwesomeIcons.apple, size: 18),
-                        label: const Text(
-                          'Apple 登入',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF1E2838),
-                          foregroundColor: Colors.white,
-                          side: BorderSide(
-                            color: Colors.white.withValues(alpha: 0.15),
-                          ),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          elevation: 0,
-                        ),
-                        onPressed: _isLoading
-                            ? null
-                            : () => _handleOAuthLogin('Google'),
-                        icon: const FaIcon(
-                          FontAwesomeIcons.google,
-                          size: 16,
-                          color: _neonCyan,
-                        ),
-                        label: const Text(
-                          'Google 登入',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Divider(
-                        color: Colors.white.withValues(alpha: 0.15),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Text(
-                        _isLogin ? '或使用帳號登入' : '或使用新 ID 註冊',
-                        style: const TextStyle(
-                          color: Colors.white38,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: Divider(
-                        color: Colors.white.withValues(alpha: 0.15),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
                 TextField(
                   controller: _usernameController,
                   style: const TextStyle(color: Colors.white, fontSize: 13.5),
@@ -792,7 +625,7 @@ class _AuthScreenState extends State<AuthScreen> {
                               '1. 收集項目：我們會收集您提供的帳號／ID、暱稱、性別、出生日期（用於推算星座與生肖及年齡限制比對）、所在城市，以及您在組局、聊天與動態中的互動紀錄。\n'
                                   '2. 使用目的：僅用於帳號登入、活動組局配對、好友／群聊互動、安全風控與主頁展示。\n'
                                   '3. 隱私控制：您可在主頁隱私設定中調整出生日期／星座／生肖與動態可見範圍，並可隨時申請刪除帳號與個人資料。\n'
-                                  '4. 公開政策網頁：正式上架時請同步提供公開可訪問的隱私政策與服務條款網址。',
+                                  '4. 聯繫與資料刪除：如您對隱私條款有任何疑問，或希望申請刪除帳號與個人資料，可隨時透過 App 內「設定 → 刪除帳號」辦理。',
                             ),
                             child: const Text(
                               '《隱私政策》',
@@ -846,59 +679,65 @@ class _AuthScreenState extends State<AuthScreen> {
                     style: const TextStyle(color: _neonYellow, fontSize: 12.5),
                   ),
                 ),
-                const SizedBox(height: 16),
-                Center(
-                  child: GestureDetector(
-                    onTap: () => setState(
-                      () => _showDebugAccounts = !_showDebugAccounts,
-                    ),
-                    child: Text(
-                      _showDebugAccounts
-                          ? '收起開發者示範帳號 ▲'
-                          : '點此展開測試示範帳號 ▼',
-                      style:
-                          const TextStyle(color: Colors.white24, fontSize: 10),
+                if (kDebugMode) ...[
+                  const SizedBox(height: 16),
+                  Center(
+                    child: GestureDetector(
+                      onTap: () => setState(
+                        () => _showDebugAccounts = !_showDebugAccounts,
+                      ),
+                      child: Text(
+                        _showDebugAccounts
+                            ? '收起開發者示範帳號 ▲'
+                            : '點此展開測試示範帳號 ▼',
+                        style: const TextStyle(
+                            color: Colors.white24, fontSize: 10),
+                      ),
                     ),
                   ),
-                ),
-                if (_showDebugAccounts) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    alignment: WrapAlignment.center,
-                    children: [
-                      ActionChip(
-                        backgroundColor: const Color(0xFF151C2B),
-                        side: const BorderSide(color: Colors.white24),
-                        label: const Text(
-                          '茶花 (群主)',
-                          style: TextStyle(color: _neonYellow, fontSize: 11),
+                  if (_showDebugAccounts) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        ActionChip(
+                          backgroundColor: const Color(0xFF151C2B),
+                          side: const BorderSide(color: Colors.white24),
+                          label: const Text(
+                            '茶花 (群主)',
+                            style:
+                                TextStyle(color: _neonYellow, fontSize: 11),
+                          ),
+                          onPressed: () =>
+                              _quickSwitch('user_001', '茶花 🤍', '男'),
                         ),
-                        onPressed: () =>
-                            _quickSwitch('user_001', '茶花 🤍', '男'),
-                      ),
-                      ActionChip(
-                        backgroundColor: const Color(0xFF151C2B),
-                        side: const BorderSide(color: Colors.white24),
-                        label: const Text(
-                          '測試群友 A (阿杰)',
-                          style: TextStyle(color: Colors.white70, fontSize: 11),
+                        ActionChip(
+                          backgroundColor: const Color(0xFF151C2B),
+                          side: const BorderSide(color: Colors.white24),
+                          label: const Text(
+                            '測試群友 A (阿杰)',
+                            style: TextStyle(
+                                color: Colors.white70, fontSize: 11),
+                          ),
+                          onPressed: () =>
+                              _quickSwitch('user_002', '阿杰', '男'),
                         ),
-                        onPressed: () => _quickSwitch('user_002', '阿杰', '男'),
-                      ),
-                      ActionChip(
-                        backgroundColor: const Color(0xFF151C2B),
-                        side: const BorderSide(color: Colors.white24),
-                        label: const Text(
-                          '測試群友 B (Suki)',
-                          style: TextStyle(
-                              color: Color(0xFFFF69B4), fontSize: 11),
+                        ActionChip(
+                          backgroundColor: const Color(0xFF151C2B),
+                          side: const BorderSide(color: Colors.white24),
+                          label: const Text(
+                            '測試群友 B (Suki)',
+                            style: TextStyle(
+                                color: Color(0xFFFF69B4), fontSize: 11),
+                          ),
+                          onPressed: () =>
+                              _quickSwitch('user_003', 'Suki', '女'),
                         ),
-                        onPressed: () => _quickSwitch('user_003', 'Suki', '女'),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
+                  ],
                 ],
               ],
             ),

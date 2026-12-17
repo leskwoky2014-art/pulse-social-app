@@ -1,10 +1,17 @@
+import 'dart:async';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'app_shared_state.dart';
+import 'group_detail_screen.dart';
 import 'other_user_profile_screen.dart';
-import 'video_feed_screen.dart';
+import 'services/location_service.dart';
 import 'square_screen.dart';
 
 // -----------------------------------------------------------------------------
-// 全能搜尋頁 (search_screen.dart) - 順手微調收口版
+// 全能搜尋頁 (search_screen.dart) - 實時連通 Supabase 搜尋（用戶 / 活動組局 / 廣場動態）
 // -----------------------------------------------------------------------------
 class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key});
@@ -15,69 +22,39 @@ class SearchScreen extends StatefulWidget {
 
 class _SearchScreenState extends State<SearchScreen>
     with TickerProviderStateMixin {
+  static const String _prefsHistoryKey = 'persisted_search_history_v1';
+  static const Color _neonCyan = Color(0xFF00E5FF);
+  static const Color _primaryColor = Color(0xFFFF4B2B);
+  static const Color _darkBg = Colors.black;
+  static const Color _cardBg = Color(0xFF141824);
+
+  final AppSharedState _shared = AppSharedState.instance;
+  final SupabaseClient _supabase = Supabase.instance.client;
   final TextEditingController _searchController = TextEditingController();
   late TabController _resultTabController;
+
   bool _isSearching = false;
+  bool _isLoadingResults = false;
   String _searchQuery = '';
+  int _searchSeq = 0;
 
-  final List _searchHistory = [
-    '香港夜生活',
-    '尖沙咀微醺',
-    '深圳組局',
-    '搭子社交',
-    '茶花微醺夜',
-  ];
+  List<String> _searchHistory = [];
+  List<Map<String, dynamic>> _cloudResults = [];
 
-  final List _trendingKeywords = [
-    '🔥 尖沙咀暗黑輕奢酒吧',
-    '🚀 南山美食旅行局',
-    '✨ 賽博龐克社交體驗',
-    '🍷 紅酒白酒品鑑會',
-    '💡 人性的超越新書分享',
-  ];
-
-  final List _mockDatabase = [
-    {
-      'id': 'target_user_8854210',
-      'type': 'user',
-      'title': '茶花微醺夜',
-      'subtitle': '會員ID: 8854210 | 地區：香港 · 尖沙咀',
-      'tag': '優質用戶',
-    },
-    {
-      'id': 'target_user_6632109',
-      'type': 'user',
-      'title': '深圳組局達人',
-      'subtitle': '會員ID: 6632109 | 地區：深圳 · 南山',
-      'tag': '達人',
-    },
-    {
-      'id': 'event_tst_chill_01',
-      'type': 'event',
-      'title': 'Tsim Sha Tsui 清吧微醺之夜',
-      'subtitle': 'Commix Bar | 參與人數: 18人',
-      'tag': '活動視頻',
-    },
-    {
-      'id': 'post_tst_lounge_01',
-      'type': 'post',
-      'title': '探索 Tsim Sha Tsui 最新暗黑輕奢酒吧，今晚的局，你來嗎？✨',
-      'subtitle': '@茶花微醺夜 · 讚 1.2W · 評論 342',
-      'tag': '動態視頻',
-    },
-    {
-      'id': 'post_sz_food_01',
-      'type': 'post',
-      'title': '南山美食旅行局火熱進行中，尋找懂生活、懂美味的優質搭子！🔥',
-      'subtitle': '@深圳組局達人 · 讚 8,560 · 評論 189',
-      'tag': '動態視頻',
-    },
+  static const List<String> _quickDiscoverTags = [
+    '香港',
+    '九龍',
+    '美食',
+    '派對',
+    '運動',
+    '旅行',
   ];
 
   @override
   void initState() {
     super.initState();
     _resultTabController = TabController(length: 4, vsync: this);
+    unawaited(_loadSearchHistory());
   }
 
   @override
@@ -87,6 +64,22 @@ class _SearchScreenState extends State<SearchScreen>
     super.dispose();
   }
 
+  Future<void> _loadSearchHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final List<String> saved = prefs.getStringList(_prefsHistoryKey) ?? [];
+      if (!mounted) return;
+      setState(() => _searchHistory = saved);
+    } catch (_) {}
+  }
+
+  Future<void> _saveSearchHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_prefsHistoryKey, _searchHistory);
+    } catch (_) {}
+  }
+
   void _setControllerText(String text) {
     _searchController.value = TextEditingValue(
       text: text,
@@ -94,61 +87,321 @@ class _SearchScreenState extends State<SearchScreen>
     );
   }
 
-  void _performSearch(String query) {
+  Future<void> _performSearch(String query) async {
     final String trimmed = query.trim();
     if (trimmed.isEmpty) return;
     _setControllerText(trimmed);
+    final int mySeq = ++_searchSeq;
     setState(() {
       _searchQuery = trimmed;
       _isSearching = true;
+      _isLoadingResults = true;
       _searchHistory.remove(trimmed);
       _searchHistory.insert(0, trimmed);
       if (_searchHistory.length > 10) {
         _searchHistory.removeLast();
       }
     });
-  }
+    unawaited(_saveSearchHistory());
 
-  String _extractSearchableKeyword(String rawTrending) {
-    final String cleaned = rawTrending
-        .replaceAll(RegExp(r'[^\u4e00-\u9fa5a-zA-Z0-9\s]'), '')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-    return cleaned.isNotEmpty ? cleaned : rawTrending.trim();
-  }
+    final String qLower = trimmed.toLowerCase();
+    final List<Map<String, dynamic>> combined = [];
 
-  List _getFilteredResults(int tabIndex) {
-    if (!_isSearching) return [];
-    final String q = _searchQuery.toLowerCase();
-
-    final List matched = [];
-    for (var entry in _mockDatabase) {
-      final item = entry as Map;
-      final String title = (item['title'] ?? '').toString().toLowerCase();
-      final String subtitle = (item['subtitle'] ?? '').toString().toLowerCase();
-      final String type = (item['type'] ?? '').toString();
-
-      if (!title.contains(q) && !subtitle.contains(q)) {
-        continue;
+    try {
+      final results = await Future.wait<List<Map<String, dynamic>>>([
+        _searchProfilesInSupabase(qLower),
+        _searchGroupsInSupabase(qLower),
+        _searchPostsInSupabase(qLower),
+      ]);
+      for (final group in results) {
+        combined.addAll(group);
       }
-      if (tabIndex == 1 && type != 'event') continue;
-      if (tabIndex == 2 && type != 'post') continue;
-      if (tabIndex == 3 && type != 'user') continue;
-      matched.add(item);
+    } catch (e) {
+      debugPrint('ℹ️ [SearchScreen] 雲端搜尋異常: $e');
     }
-    return matched;
+
+    if (!mounted || mySeq != _searchSeq) return;
+    setState(() {
+      _cloudResults = combined;
+      _isLoadingResults = false;
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> _searchProfilesInSupabase(
+      String qLower) async {
+    try {
+      final rows = await _supabase
+          .from('profiles')
+          .select(
+              'id, nickname, city, bio, mbti, avatar_url, dynamic_avatar_url, active_avatar_type, monthly_card_days, is_monthly_active, search_by_id')
+          .limit(120);
+      final List<Map<String, dynamic>> matched = [];
+      for (final raw in (rows as List)) {
+        if (raw is! Map) continue;
+        final String uid = (raw['id'] ?? '').toString().trim();
+        if (uid.isEmpty || _shared.isUserRestricted(uid)) continue;
+        final String nick = (raw['nickname'] ?? '').toString().trim();
+        final String city = (raw['city'] ?? '').toString().trim();
+        final String bio = (raw['bio'] ?? '').toString().trim();
+        final String mbti = (raw['mbti'] ?? '').toString().trim();
+        final bool allowSearchById = raw['search_by_id'] != false;
+
+        final bool matchById = allowSearchById && uid.toLowerCase().contains(qLower);
+        final bool matchByProfile = nick.toLowerCase().contains(qLower) ||
+            city.toLowerCase().contains(qLower) ||
+            bio.toLowerCase().contains(qLower) ||
+            mbti.toLowerCase().contains(qLower);
+        if (!matchById && !matchByProfile) continue;
+
+        final String avatarUrl = _shared.resolveUserAvatarUrl(raw).trim();
+        final List<String> subParts = [
+          'ID: $uid',
+          if (city.isNotEmpty) city,
+          if (mbti.isNotEmpty) mbti,
+        ];
+        matched.add({
+          'id': uid,
+          'type': 'user',
+          'title': nick.isNotEmpty ? nick : uid,
+          'subtitle': subParts.join(' · '),
+          'tag': raw['is_monthly_active'] == true ? 'PULSE 會員' : '社群用戶',
+          'avatarUrl': avatarUrl,
+          'raw': raw,
+        });
+      }
+      return matched;
+    } catch (e) {
+      debugPrint('ℹ️ [SearchScreen] 搜尋用戶略過: $e');
+      return const [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _searchGroupsInSupabase(
+      String qLower) async {
+    try {
+      final rows = await _supabase
+          .from('groups')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(120);
+      final List<Map<String, dynamic>> matched = [];
+      for (final raw in (rows as List)) {
+        if (raw is! Map) continue;
+        final String gid = (raw['id'] ?? '').toString().trim();
+        final String name = (raw['group_name'] ?? '').toString().trim();
+        if (gid.isEmpty || name.isEmpty) continue;
+        if (raw['is_dismissed'] == true ||
+            (raw['status'] ?? '').toString() == 'dismissed') {
+          continue;
+        }
+        if (_shared.isGroupBlocked(gid) || _shared.isGroupBlocked(name)) {
+          continue;
+        }
+        final String creatorId = (raw['creator_id'] ?? '').toString().trim();
+        if (creatorId.isNotEmpty && _shared.isUserRestricted(creatorId)) {
+          continue;
+        }
+        final String venue = (raw['venue_name'] ?? '').toString().trim();
+        final String address = (raw['address'] ?? '').toString().trim();
+        final String city = (raw['city'] ?? '').toString().trim();
+        final String district = (raw['district'] ?? '').toString().trim();
+        final String cat = (raw['category_title'] ?? '').toString().trim();
+        final String subCat = (raw['sub_category_title'] ?? '').toString().trim();
+        final String searchable =
+            '$name $venue $address $city $district $cat $subCat'.toLowerCase();
+        if (!searchable.contains(qLower)) continue;
+
+        final int enrolled = (raw['enrolled_count'] is num)
+            ? (raw['enrolled_count'] as num).toInt()
+            : 1;
+        final String dateStr = (raw['event_date'] ?? '').toString().trim();
+        final String timeStr = (raw['start_time'] ?? '').toString().trim();
+        final List<String> subParts = [
+          if (city.isNotEmpty || district.isNotEmpty) '$city $district'.trim(),
+          if (venue.isNotEmpty) venue,
+          if (dateStr.isNotEmpty) '$dateStr $timeStr'.trim(),
+          '$enrolled 人參與',
+        ];
+        matched.add({
+          'id': gid,
+          'type': 'event',
+          'title': name,
+          'subtitle': subParts.join(' · '),
+          'tag': subCat.isNotEmpty ? subCat : (cat.isNotEmpty ? cat : '活動組局'),
+          'avatarUrl': (raw['cover_url'] ?? '').toString().trim(),
+          'raw': raw,
+        });
+      }
+      return matched;
+    } catch (e) {
+      debugPrint('ℹ️ [SearchScreen] 搜尋活動略過: $e');
+      return const [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _searchPostsInSupabase(
+      String qLower) async {
+    try {
+      final rows = await _supabase
+          .from('posts')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(120);
+      final List<Map<String, dynamic>> matched = [];
+      for (final raw in (rows as List)) {
+        if (raw is! Map) continue;
+        final String pid = (raw['id'] ?? '').toString().trim();
+        final String authorId =
+            (raw['user_id'] ?? raw['author_id'] ?? '').toString().trim();
+        final String author = (raw['username'] ?? '').toString().trim();
+        final String caption = (raw['caption'] ?? '').toString().trim();
+        if (pid.isEmpty) continue;
+        if ((authorId.isNotEmpty && _shared.isUserRestricted(authorId)) ||
+            (author.isNotEmpty && _shared.isUserRestricted(author))) {
+          continue;
+        }
+        if (!caption.toLowerCase().contains(qLower) &&
+            !author.toLowerCase().contains(qLower)) {
+          continue;
+        }
+        final int likes = (raw['likes_count'] is num)
+            ? (raw['likes_count'] as num).toInt()
+            : 0;
+        final int comments = (raw['comments_count'] is num)
+            ? (raw['comments_count'] as num).toInt()
+            : 0;
+        matched.add({
+          'id': pid,
+          'type': 'post',
+          'title': caption.isNotEmpty ? caption : '@$author 的動態',
+          'subtitle': '@${author.isNotEmpty ? author : '用戶'} · 讚 $likes · 評論 $comments',
+          'tag': '廣場動態',
+          'avatarUrl': (raw['cover_url'] ?? raw['avatar_url'] ?? '')
+              .toString()
+              .trim(),
+          'raw': raw,
+        });
+      }
+      return matched;
+    } catch (e) {
+      debugPrint('ℹ️ [SearchScreen] 搜尋動態略過: $e');
+      return const [];
+    }
+  }
+
+  List<Map<String, dynamic>> _getFilteredResults(int tabIndex) {
+    if (!_isSearching) return const [];
+    if (tabIndex == 0) return _cloudResults;
+    final String targetType =
+        tabIndex == 1 ? 'event' : (tabIndex == 2 ? 'post' : 'user');
+    return _cloudResults.where((item) => item['type'] == targetType).toList();
+  }
+
+  Widget _buildResultLeading(String type, String avatarUrl) {
+    final IconData fallbackIcon = type == 'user'
+        ? Icons.person
+        : (type == 'event' ? Icons.local_activity : Icons.video_collection);
+    final Color iconColor = type == 'user'
+        ? _primaryColor
+        : (type == 'event' ? Colors.greenAccent : _neonCyan);
+    if (avatarUrl.startsWith('http')) {
+      final bool isAnim = avatarUrl.toLowerCase().contains('.gif') ||
+          avatarUrl.toLowerCase().contains('.apng') ||
+          avatarUrl.toLowerCase().contains('_dyn_png') ||
+          avatarUrl.toLowerCase().contains('_dyn/');
+      return ClipOval(
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: kIsWeb
+              ? Image.network(
+                  avatarUrl,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                  errorBuilder: (_, __, ___) => CircleAvatar(
+                    backgroundColor: iconColor.withValues(alpha: 0.18),
+                    child: Icon(fallbackIcon, color: iconColor, size: 20),
+                  ),
+                )
+              : CachedNetworkImage(
+                  imageUrl: avatarUrl,
+                  fit: BoxFit.cover,
+                  memCacheWidth: isAnim ? null : 120,
+                  errorWidget: (_, __, ___) => CircleAvatar(
+                    backgroundColor: iconColor.withValues(alpha: 0.18),
+                    child: Icon(fallbackIcon, color: iconColor, size: 20),
+                  ),
+                ),
+        ),
+      );
+    }
+    return CircleAvatar(
+      backgroundColor: iconColor.withValues(alpha: 0.18),
+      child: Icon(fallbackIcon, color: iconColor, size: 20),
+    );
+  }
+
+  void _openSearchResultItem(Map<String, dynamic> item) {
+    final String type = (item['type'] ?? '').toString();
+    final String title = (item['title'] ?? '').toString();
+    final String id = (item['id'] ?? '').toString();
+    final Map raw = item['raw'] is Map ? item['raw'] as Map : const {};
+
+    if (type == 'user') {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => OtherUserProfileDetailScreen(
+            userName: id.isNotEmpty ? id : title,
+          ),
+        ),
+      );
+    } else if (type == 'event') {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => GroupDetailScreen(
+            groupId: id,
+            groupName: (raw['group_name'] ?? title).toString(),
+            venueName: (raw['venue_name'] ?? '精選場地').toString(),
+            address: (raw['address'] ?? '').toString(),
+            latitude: LocationService.parseCoordinate(raw['latitude']),
+            longitude: LocationService.parseCoordinate(raw['longitude']),
+            date: (raw['event_date'] ?? '').toString(),
+            startTime: (raw['start_time'] ?? '20:00').toString(),
+            city: (raw['city'] ?? '香港').toString(),
+            district: (raw['district'] ?? '香港島').toString(),
+            categoryTitle: (raw['category_title'] ?? '').toString(),
+            subCategoryTitle: (raw['sub_category_title'] ?? '').toString(),
+            coverUrl: (raw['cover_url'] ?? '').toString(),
+            videoUrl: (raw['video_url'] ?? '').toString(),
+            maxMembers: (raw['max_members'] is num)
+                ? (raw['max_members'] as num).toInt()
+                : 20,
+            feeDescription: (raw['fee_description'] ?? 'AA').toString(),
+            ageRangeText: (raw['age_range_text'] ?? '18歲 ~ 不限').toString(),
+            remarkText: (raw['remark_text'] ?? '').toString(),
+            requireApproval: raw['require_approval'] != false,
+            lockScanCheckIn: raw['lock_scan_check_in'] != false,
+          ),
+        ),
+      );
+    } else {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => const SquareScreen(),
+        ),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    const Color primaryColor = Color(0xFFFF4B2B);
-    const Color darkBg = Colors.black;
-    const Color cardBg = Color(0xFF1E1E26);
-
     return Scaffold(
-      backgroundColor: darkBg,
+      backgroundColor: _darkBg,
       appBar: AppBar(
-        backgroundColor: darkBg,
+        backgroundColor: _darkBg,
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new,
@@ -158,17 +411,17 @@ class _SearchScreenState extends State<SearchScreen>
         title: Container(
           height: 38,
           decoration: BoxDecoration(
-            color: cardBg,
+            color: _cardBg,
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: Colors.white12),
+            border: Border.all(color: _neonCyan.withValues(alpha: 0.28)),
           ),
           child: TextField(
             controller: _searchController,
             style: const TextStyle(color: Colors.white, fontSize: 13),
             textInputAction: TextInputAction.search,
-            onSubmitted: (val) => _performSearch(val),
+            onSubmitted: (val) => unawaited(_performSearch(val)),
             decoration: InputDecoration(
-              hintText: '搜尋活動視頻、動態、用戶名稱或編號...',
+              hintText: '搜尋真實活動、廣場動態、用戶名稱或 ID...',
               hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
               prefixIcon:
                   const Icon(Icons.search, color: Colors.white54, size: 18),
@@ -178,9 +431,12 @@ class _SearchScreenState extends State<SearchScreen>
                           color: Colors.white54, size: 16),
                       onPressed: () {
                         setState(() {
+                          ++_searchSeq;
                           _searchController.clear();
                           _isSearching = false;
+                          _isLoadingResults = false;
                           _searchQuery = '';
+                          _cloudResults = [];
                         });
                       },
                     )
@@ -188,18 +444,16 @@ class _SearchScreenState extends State<SearchScreen>
               border: InputBorder.none,
               contentPadding: const EdgeInsets.symmetric(vertical: 8),
             ),
-            onChanged: (val) {
-              setState(() {});
-            },
+            onChanged: (_) => setState(() {}),
           ),
         ),
         actions: [
           TextButton(
-            onPressed: () => _performSearch(_searchController.text),
+            onPressed: () => unawaited(_performSearch(_searchController.text)),
             child: const Text(
               '搜尋',
               style: TextStyle(
-                color: primaryColor,
+                color: _neonCyan,
                 fontWeight: FontWeight.bold,
                 fontSize: 13,
               ),
@@ -230,9 +484,8 @@ class _SearchScreenState extends State<SearchScreen>
                             icon: const Icon(Icons.delete_outline,
                                 color: Colors.white38, size: 18),
                             onPressed: () {
-                              setState(() {
-                                _searchHistory.clear();
-                              });
+                              setState(() => _searchHistory.clear());
+                              unawaited(_saveSearchHistory());
                             },
                           ),
                         ],
@@ -241,23 +494,24 @@ class _SearchScreenState extends State<SearchScreen>
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
-                        children: _searchHistory.map((historyItem) {
-                          final String kw = historyItem.toString();
+                        children: _searchHistory.map((kw) {
                           return ActionChip(
-                            backgroundColor: cardBg,
+                            backgroundColor: _cardBg,
+                            side: BorderSide(
+                                color: _neonCyan.withValues(alpha: 0.22)),
                             label: Text(
                               kw,
                               style: const TextStyle(
-                                  color: Colors.white70, fontSize: 11),
+                                  color: Colors.white70, fontSize: 11.5),
                             ),
-                            onPressed: () => _performSearch(kw),
+                            onPressed: () => unawaited(_performSearch(kw)),
                           );
                         }).toList(),
                       ),
                       const SizedBox(height: 24),
                     ],
                     const Text(
-                      '🔥 大灣區熱門搜尋榜',
+                      '快速探索關鍵字',
                       style: TextStyle(
                         color: Colors.white,
                         fontSize: 14,
@@ -265,37 +519,22 @@ class _SearchScreenState extends State<SearchScreen>
                       ),
                     ),
                     const SizedBox(height: 12),
-                    ListView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: _trendingKeywords.length,
-                      itemBuilder: (context, index) {
-                        final String rawTrend =
-                            _trendingKeywords[index].toString();
-                        return ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: Text(
-                            '${index + 1}',
-                            style: TextStyle(
-                              color: index < 3 ? primaryColor : Colors.white54,
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          title: Text(
-                            rawTrend,
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _quickDiscoverTags.map((tag) {
+                        return ActionChip(
+                          backgroundColor: _cardBg,
+                          side: BorderSide(
+                              color: _neonCyan.withValues(alpha: 0.35)),
+                          label: Text(
+                            tag,
                             style: const TextStyle(
-                                color: Colors.white, fontSize: 13),
+                                color: _neonCyan, fontSize: 12),
                           ),
-                          trailing: const Icon(Icons.arrow_forward_ios,
-                              color: Colors.white24, size: 12),
-                          onTap: () {
-                            final String keyword =
-                                _extractSearchableKeyword(rawTrend);
-                            _performSearch(keyword);
-                          },
+                          onPressed: () => unawaited(_performSearch(tag)),
                         );
-                      },
+                      }).toList(),
                     ),
                   ],
                 ),
@@ -304,150 +543,124 @@ class _SearchScreenState extends State<SearchScreen>
                 children: [
                   TabBar(
                     controller: _resultTabController,
-                    indicatorColor: primaryColor,
+                    indicatorColor: _neonCyan,
                     labelColor: Colors.white,
                     unselectedLabelColor: Colors.white54,
                     labelStyle: const TextStyle(
                         fontSize: 13, fontWeight: FontWeight.bold),
                     tabs: const [
                       Tab(text: '綜合'),
-                      Tab(text: '活動視頻'),
-                      Tab(text: '動態視頻'),
+                      Tab(text: '活動組局'),
+                      Tab(text: '廣場動態'),
                       Tab(text: '用戶'),
                     ],
                   ),
                   const Divider(color: Colors.white12, height: 1),
                   Expanded(
-                    child: TabBarView(
-                      controller: _resultTabController,
-                      children: List.generate(4, (tabIndex) {
-                        final results = _getFilteredResults(tabIndex);
-                        if (results.isEmpty) {
-                          return const Center(
-                            child: Text(
-                              '沒有找到相關結果',
-                              style: TextStyle(
-                                  color: Colors.white54, fontSize: 13),
+                    child: _isLoadingResults
+                        ? const Center(
+                            child: CircularProgressIndicator(
+                              color: _neonCyan,
+                              strokeWidth: 2.2,
                             ),
-                          );
-                        }
-                        return ListView.builder(
-                          padding: const EdgeInsets.all(16),
-                          itemCount: results.length,
-                          itemBuilder: (context, index) {
-                            final item = results[index] as Map;
-                            final String type =
-                                (item['type'] ?? '').toString();
-                            final String title =
-                                (item['title'] ?? '').toString();
-                            final String subtitle =
-                                (item['subtitle'] ?? '').toString();
-                            final String tag = (item['tag'] ?? '').toString();
+                          )
+                        : TabBarView(
+                            controller: _resultTabController,
+                            children: List.generate(4, (tabIndex) {
+                              final results = _getFilteredResults(tabIndex);
+                              if (results.isEmpty) {
+                                return Center(
+                                  child: Text(
+                                    '找不到與「$_searchQuery」相關的結果',
+                                    style: const TextStyle(
+                                        color: Colors.white54, fontSize: 13),
+                                  ),
+                                );
+                              }
+                              return ListView.builder(
+                                padding: const EdgeInsets.all(16),
+                                itemCount: results.length,
+                                itemBuilder: (context, index) {
+                                  final item = results[index];
+                                  final String type =
+                                      (item['type'] ?? '').toString();
+                                  final String title =
+                                      (item['title'] ?? '').toString();
+                                  final String subtitle =
+                                      (item['subtitle'] ?? '').toString();
+                                  final String tag =
+                                      (item['tag'] ?? '').toString();
+                                  final String avatarUrl =
+                                      (item['avatarUrl'] ?? '').toString();
 
-                            return Container(
-                              margin: const EdgeInsets.only(bottom: 12),
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: cardBg,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: Colors.white10),
-                              ),
-                              child: ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: CircleAvatar(
-                                  backgroundColor: type == 'user'
-                                      ? primaryColor.withOpacity(0.2)
-                                      : (type == 'event'
-                                          ? Colors.green.withOpacity(0.2)
-                                          : Colors.blue.withOpacity(0.2)),
-                                  child: Icon(
-                                    type == 'user'
-                                        ? Icons.person
-                                        : (type == 'event'
-                                            ? Icons.local_activity
-                                            : Icons.video_collection),
-                                    color: type == 'user'
-                                        ? primaryColor
-                                        : (type == 'event'
-                                            ? Colors.greenAccent
-                                            : Colors.blueAccent),
-                                    size: 20,
-                                  ),
-                                ),
-                                title: Text(
-                                  title,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                subtitle: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      subtitle,
-                                      style: const TextStyle(
-                                          color: Colors.white54, fontSize: 11),
+                                  return Container(
+                                    margin: const EdgeInsets.only(bottom: 12),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: _cardBg,
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                          color: _neonCyan
+                                              .withValues(alpha: 0.16)),
                                     ),
-                                    const SizedBox(height: 4),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: Colors.black38,
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                      child: Text(
-                                        tag,
+                                    child: ListTile(
+                                      contentPadding: EdgeInsets.zero,
+                                      leading:
+                                          _buildResultLeading(type, avatarUrl),
+                                      title: Text(
+                                        title,
                                         style: const TextStyle(
-                                            color: Colors.white70, fontSize: 9),
+                                          color: Colors.white,
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
+                                      subtitle: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            subtitle,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                color: Colors.white54,
+                                                fontSize: 11),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: Colors.black38,
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                            ),
+                                            child: Text(
+                                              tag,
+                                              style: const TextStyle(
+                                                  color: Colors.white70,
+                                                  fontSize: 9.5),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      trailing: const Icon(
+                                        Icons.arrow_forward_ios,
+                                        color: Colors.white24,
+                                        size: 13,
+                                      ),
+                                      onTap: () => _openSearchResultItem(item),
                                     ),
-                                  ],
-                                ),
-                                trailing: const Icon(
-                                  Icons.arrow_forward_ios,
-                                  color: Colors.white24,
-                                  size: 14,
-                                ),
-                                onTap: () {
-                                  if (type == 'user') {
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (context) =>
-                                            OtherUserProfileDetailScreen(
-                                                userName: title),
-                                      ),
-                                    );
-                                  } else if (type == 'event') {
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (context) =>
-                                            const VideoFeedScreen(),
-                                      ),
-                                    );
-                                  } else {
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (context) =>
-                                            const SquareScreen(),
-                                      ),
-                                    );
-                                  }
+                                  );
                                 },
-                              ),
-                            );
-                          },
-                        );
-                      }),
-                    ),
+                              );
+                            }),
+                          ),
                   ),
                 ],
               ),

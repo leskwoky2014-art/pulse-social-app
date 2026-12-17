@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_shared_state.dart';
+import 'features/chahua_avatar/chahua_avatar.dart';
+import 'features/chahua_shop/chahua_shop.dart';
 
 class WalletScreen extends StatefulWidget {
   const WalletScreen({super.key});
@@ -718,7 +721,7 @@ class _WalletScreenState extends State<WalletScreen>
                         ),
                         const SizedBox(height: 18),
                         const Text(
-                          '選擇充值金額 (港幣 1:1 兌換點數)：',
+                          '選擇充值方案：',
                           style: TextStyle(
                             color: _neonBlue,
                             fontSize: 13,
@@ -864,6 +867,161 @@ class _WalletScreenState extends State<WalletScreen>
                   ),
                 ),
               ),
+              // [CHAHUA AVATAR TEST ENTRY - START]
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                sliver: SliverToBoxAdapter(
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: _cardDark,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: _neonBlue.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                '✨ 2.5D 時尚造型間',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '目前時尚積分：${_shared.fashionPoints} 分 ・ 試穿換裝與招牌動作',
+                                style: const TextStyle(
+                                  color: Colors.white60,
+                                  fontSize: 11.5,
+                                  fontWeight: _thinWeight,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF0A2E42),
+                            foregroundColor: _neonBlue,
+                            side: const BorderSide(color: _neonBlue),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          onPressed: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => ChahuaAvatarStudioPage(
+                                  initialConfig: _shared.currentAvatarConfig,
+                                  initialFashionPoints: _shared.fashionPoints,
+                                  initialOwnedSkus: Set<String>.from(
+                                      _shared.ownedAvatarSkus),
+                                  onSave: (result) {
+                                    unawaited(
+                                      _shared.saveCurrentAvatarToSupabase(
+                                        config: result.config,
+                                        remainingPoints: result.remainingPoints,
+                                        ownedSkus: result.ownedSkus,
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            );
+                          },
+                          child: const Text(
+                            '進入造型',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (kDebugMode)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: _cardDark,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: _neonYellow.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '🏪 我的時尚舖面',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                SizedBox(height: 4),
+                                Text(
+                                  '6 大主題地攤起家・自由走動與精品裝潢',
+                                  style: TextStyle(
+                                    color: Colors.white60,
+                                    fontSize: 11.5,
+                                    fontWeight: _thinWeight,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF241E0A),
+                              foregroundColor: _neonYellow,
+                              side: const BorderSide(color: _neonYellow),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const ChahuaShopPage(),
+                                ),
+                              );
+                            },
+                            child: const Text(
+                              '進入舖面',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              // [CHAHUA AVATAR TEST ENTRY - END]
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                 sliver: SliverToBoxAdapter(

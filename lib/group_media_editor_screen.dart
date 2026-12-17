@@ -2,9 +2,11 @@ import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:video_player/video_player.dart';
+import 'app_shared_state.dart';
 
 class GroupMediaEditorResult {
   final XFile? coverFile;
@@ -12,6 +14,7 @@ class GroupMediaEditorResult {
   final String coverName;
   final double coverScale;
   final Offset coverOffset;
+  final bool coverIsBakedPng;
 
   final XFile? videoFile;
   final String videoName;
@@ -24,6 +27,7 @@ class GroupMediaEditorResult {
     this.coverName = '',
     this.coverScale = 1.0,
     this.coverOffset = Offset.zero,
+    this.coverIsBakedPng = false,
     this.videoFile,
     this.videoName = '',
     this.videoScale = 1.0,
@@ -86,6 +90,10 @@ class _GroupMediaEditorScreenState extends State<GroupMediaEditorScreen> {
   bool _isVideoReady = false;
   bool _isDisposingVideo = false;
   bool _showFeedOverlayGuide = true;
+  final GlobalKey _coverStageKey = GlobalKey();
+  bool _coverTransformDirty = false;
+  Uint8List? _bakedCoverBytes;
+  bool _isFinishing = false;
 
   @override
   void initState() {
@@ -178,7 +186,42 @@ class _GroupMediaEditorScreenState extends State<GroupMediaEditorScreen> {
     }
   }
 
+  Future<Uint8List?> _captureCoverStagePng() async {
+    try {
+      final RenderRepaintBoundary? boundary = _coverStageKey.currentContext
+          ?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary == null) return null;
+      final image = await boundary.toImage(pixelRatio: 2.0);
+      try {
+        final byteData = await image.toByteData(format: ImageByteFormat.png);
+        return byteData?.buffer.asUint8List();
+      } finally {
+        image.dispose();
+      }
+    } catch (e) {
+      debugPrint('ℹ️ 活動封面裁切固化略過: $e');
+      return null;
+    }
+  }
+
+  Future<void> _bakeCoverIfDirtyInPhotoMode() async {
+    if (_mode != 0 || _coverFile == null) return;
+    final bool isDirty = _coverTransformDirty ||
+        (_coverScale - 1.0).abs() > 0.001 ||
+        _coverOffset.distance > 0.5;
+    if (!isDirty) return;
+    final Uint8List? baked = await _captureCoverStagePng();
+    if (!mounted) return;
+    if (baked != null && baked.isNotEmpty) {
+      _bakedCoverBytes = baked;
+    }
+  }
+
   Future<void> _switchToMode(int targetMode) async {
+    if (targetMode == 1) {
+      await _bakeCoverIfDirtyInPhotoMode();
+      if (!mounted) return;
+    }
     setState(() {
       _mode = targetMode;
     });
@@ -217,15 +260,18 @@ class _GroupMediaEditorScreenState extends State<GroupMediaEditorScreen> {
         _coverName = file.name.isNotEmpty ? file.name : '封面照片';
         _coverScale = 1.0;
         _coverOffset = Offset.zero;
+        _coverTransformDirty = false;
+        _bakedCoverBytes = null;
       });
       if (_videoCtrl != null && _videoCtrl!.value.isInitialized) {
         await _videoCtrl!.pause();
       }
     } catch (e) {
+      debugPrint('❌ 選取照片失敗: $e');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('選取照片失敗：$e'), backgroundColor: Colors.redAccent),
+        AppSharedState.instance.showTechBanner(
+          '選取照片失敗',
+          accentColor: const Color(0xFFFF4B2B),
         );
       }
     }
@@ -238,6 +284,8 @@ class _GroupMediaEditorScreenState extends State<GroupMediaEditorScreen> {
         maxDuration: const Duration(seconds: 60),
       );
       if (file == null || !mounted) return;
+      await _bakeCoverIfDirtyInPhotoMode();
+      if (!mounted) return;
       setState(() {
         _mode = 1;
         _videoFile = file;
@@ -247,10 +295,11 @@ class _GroupMediaEditorScreenState extends State<GroupMediaEditorScreen> {
       });
       await _loadVideo(file);
     } catch (e) {
+      debugPrint('❌ 選取短片失敗: $e');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('選取短片失敗：$e'), backgroundColor: Colors.redAccent),
+        AppSharedState.instance.showTechBanner(
+          '選取短片失敗',
+          accentColor: const Color(0xFFFF4B2B),
         );
       }
     }
@@ -262,6 +311,8 @@ class _GroupMediaEditorScreenState extends State<GroupMediaEditorScreen> {
     setState(() {
       if (_mode == 0) {
         _coverScale = v.clamp(0.6, 2.2);
+        _coverTransformDirty = true;
+        _bakedCoverBytes = null;
       } else {
         _videoScale = v.clamp(0.6, 2.2);
       }
@@ -276,6 +327,8 @@ class _GroupMediaEditorScreenState extends State<GroupMediaEditorScreen> {
     setState(() {
       if (_mode == 0) {
         _coverOffset = _clampOffset(_coverOffset + details.delta);
+        _coverTransformDirty = true;
+        _bakedCoverBytes = null;
       } else {
         _videoOffset = _clampOffset(_videoOffset + details.delta);
       }
@@ -287,6 +340,8 @@ class _GroupMediaEditorScreenState extends State<GroupMediaEditorScreen> {
       if (_mode == 0) {
         _coverScale = 1.0;
         _coverOffset = Offset.zero;
+        _coverTransformDirty = false;
+        _bakedCoverBytes = null;
       } else {
         _videoScale = 1.0;
         _videoOffset = Offset.zero;
@@ -299,6 +354,8 @@ class _GroupMediaEditorScreenState extends State<GroupMediaEditorScreen> {
       if (_mode == 0) {
         _coverScale = 1.35;
         _coverOffset = Offset.zero;
+        _coverTransformDirty = true;
+        _bakedCoverBytes = null;
       } else {
         _videoScale = 1.45;
         _videoOffset = Offset.zero;
@@ -306,14 +363,63 @@ class _GroupMediaEditorScreenState extends State<GroupMediaEditorScreen> {
     });
   }
 
+  Future<void> _finishEditing() async {
+    if (_isFinishing) return;
+    _isFinishing = true;
+    try {
+      Uint8List? finalCoverBytes = _coverBytes;
+      double finalCoverScale = _coverScale;
+      Offset finalCoverOffset = _coverOffset;
+      bool isBakedPng = false;
+
+      final bool coverAdjusted = _coverFile != null &&
+          (_coverTransformDirty ||
+              (_coverScale - 1.0).abs() > 0.001 ||
+              _coverOffset.distance > 0.5);
+
+      if (coverAdjusted) {
+        Uint8List? baked = _bakedCoverBytes;
+        if (_mode == 0) {
+          baked = await _captureCoverStagePng();
+        }
+        if (baked != null && baked.isNotEmpty) {
+          finalCoverBytes = baked;
+          finalCoverScale = 1.0;
+          finalCoverOffset = Offset.zero;
+          isBakedPng = true;
+        }
+      }
+
+      _disposeVideo();
+      if (!mounted) return;
+      Navigator.pop(
+        context,
+        GroupMediaEditorResult(
+          coverFile: _coverFile,
+          coverBytes: finalCoverBytes,
+          coverName: _coverName,
+          coverScale: finalCoverScale,
+          coverOffset: finalCoverOffset,
+          coverIsBakedPng: isBakedPng,
+          videoFile: _videoFile,
+          videoName: _videoName,
+          videoScale: _videoScale,
+          videoOffset: _videoOffset,
+        ),
+      );
+    } finally {
+      _isFinishing = false;
+    }
+  }
+
   Widget _buildRawPhoto() {
+    if (_coverBytes != null && _coverBytes!.isNotEmpty) {
+      return Image.memory(_coverBytes!,
+          fit: BoxFit.contain,
+          errorBuilder: (c, e, s) => const SizedBox.shrink());
+    }
     if (_coverFile == null) return const SizedBox.shrink();
     if (kIsWeb) {
-      if (_coverBytes != null && _coverBytes!.isNotEmpty) {
-        return Image.memory(_coverBytes!,
-            fit: BoxFit.contain,
-            errorBuilder: (c, e, s) => const SizedBox.shrink());
-      }
       if (_coverFile!.path.isNotEmpty) {
         return Image.network(_coverFile!.path,
             fit: BoxFit.contain,
@@ -330,11 +436,13 @@ class _GroupMediaEditorScreenState extends State<GroupMediaEditorScreen> {
   }
 
   Widget _buildAmbientBackdrop() {
-    if (_mode == 0 && _coverFile != null) {
+    if (_mode == 0 &&
+        (_coverFile != null ||
+            (_coverBytes != null && _coverBytes!.isNotEmpty))) {
       Widget bgImg;
-      if (kIsWeb && _coverBytes != null && _coverBytes!.isNotEmpty) {
+      if (_coverBytes != null && _coverBytes!.isNotEmpty) {
         bgImg = Image.memory(_coverBytes!, fit: BoxFit.cover);
-      } else if (!kIsWeb && _coverFile!.path.isNotEmpty) {
+      } else if (!kIsWeb && _coverFile != null && _coverFile!.path.isNotEmpty) {
         bgImg = Image.file(File(_coverFile!.path), fit: BoxFit.cover);
       } else {
         return Container(color: const Color(0xFF14141A));
@@ -487,8 +595,16 @@ class _GroupMediaEditorScreenState extends State<GroupMediaEditorScreen> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  _buildAmbientBackdrop(),
-                  Center(child: _buildEditableStageContent()),
+                  RepaintBoundary(
+                    key: _coverStageKey,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        _buildAmbientBackdrop(),
+                        Center(child: _buildEditableStageContent()),
+                      ],
+                    ),
+                  ),
                   if (_showFeedOverlayGuide) ...[
                     Positioned(
                       top: 0,
@@ -587,23 +703,7 @@ class _GroupMediaEditorScreenState extends State<GroupMediaEditorScreen> {
                     ),
                     const SizedBox(width: 16),
                     GestureDetector(
-                      onTap: () {
-                        _disposeVideo();
-                        Navigator.pop(
-                          context,
-                          GroupMediaEditorResult(
-                            coverFile: _coverFile,
-                            coverBytes: _coverBytes,
-                            coverName: _coverName,
-                            coverScale: _coverScale,
-                            coverOffset: _coverOffset,
-                            videoFile: _videoFile,
-                            videoName: _videoName,
-                            videoScale: _videoScale,
-                            videoOffset: _videoOffset,
-                          ),
-                        );
-                      },
+                      onTap: _finishEditing,
                       child: const Text(
                         '完成',
                         style: TextStyle(

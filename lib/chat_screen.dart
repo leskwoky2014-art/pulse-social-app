@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
 import 'app_shared_state.dart';
 import 'auth_screen.dart';
 import 'chat_detail_screen.dart';
+import 'notifications_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -971,7 +971,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
       final String cloudText =
           ((_latestCloudMsgByCardId[cardKey] as Map)['text'] ?? '').toString();
       if (cloudText.isNotEmpty) {
-        return cloudText;
+        return _shared.formatChatPreviewText(cloudText);
       }
     }
     final List roomMsgs = _shared.getOrCreateRoomMessages(
@@ -981,11 +981,13 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     if (roomMsgs.isNotEmpty) {
       final Map lastMsg = roomMsgs.last as Map;
       final String lastText = (lastMsg['text'] ?? '').toString();
+      final String lastType =
+          (lastMsg['type'] ?? lastMsg['msg_type'] ?? '').toString();
       if (lastText.isNotEmpty) {
-        return lastText;
+        return _shared.formatChatPreviewText(lastText, msgType: lastType);
       }
     }
-    return (item['subtitle'] ?? '').toString();
+    return _shared.formatChatPreviewText((item['subtitle'] ?? '').toString());
   }
 
   String _resolveCardTime(Map item) {
@@ -1394,8 +1396,78 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     _bootstrapActiveUserChats();
   }
 
-  void _showRankingComingSoon() {
-    _shared.showTechBanner('排行榜即將推出', accentColor: _neonYellow);
+  Future<void> _openNotificationsFromChat() async {
+    if (_isDisposed || !mounted) return;
+    if (!_isLoggedIn) {
+      await _openAuthFromChat();
+      if (_isDisposed || !mounted || !_isLoggedIn) return;
+    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const NotificationsScreen()),
+    );
+    if (!_isDisposed && mounted) {
+      setState(() {});
+    }
+  }
+
+  Widget _buildNotificationBellButton() {
+    final int unread = _isLoggedIn ? _shared.unreadNotificationCount : 0;
+    final String badgeText = unread > 99 ? '99+' : '$unread';
+    return Tooltip(
+      message: '通知中心',
+      child: IconButton(
+        onPressed: _openNotificationsFromChat,
+        icon: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Icon(
+              unread > 0
+                  ? Icons.notifications_active_rounded
+                  : Icons.notifications_none_rounded,
+              color: _neonBlue,
+              size: 22,
+            ),
+            if (unread > 0)
+              Positioned(
+                right: -6,
+                top: -5,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4.5,
+                    vertical: 1.5,
+                  ),
+                  constraints: const BoxConstraints(
+                    minWidth: 16,
+                    minHeight: 16,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _neonRed,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.black, width: 1.2),
+                    boxShadow: [
+                      BoxShadow(
+                        color: _neonRed.withValues(alpha: 0.6),
+                        blurRadius: 6,
+                      ),
+                    ],
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    badgeText,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 9,
+                      fontWeight: FontWeight.bold,
+                      height: 1.0,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   double _computeUnderlineOpacity(String opt) {
@@ -1890,17 +1962,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
             ),
           ),
           actions: [
-            Tooltip(
-              message: '即將推出，敬請期待',
-              child: IconButton(
-                onPressed: _showRankingComingSoon,
-                icon: const FaIcon(
-                  FontAwesomeIcons.trophy,
-                  color: _neonYellow,
-                  size: 17,
-                ),
-              ),
-            ),
+            _buildNotificationBellButton(),
             const SizedBox(width: 8),
           ],
         ),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_shared_state.dart';
@@ -40,6 +41,11 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
     _syncPrivacyToSupabase();
   }
 
+  void _onToggleNotification(VoidCallback applyLocal) {
+    setState(applyLocal);
+    unawaited(_shared.syncNotificationPrefsToSupabase());
+  }
+
   Widget _buildPrivacySwitch({
     required IconData icon,
     required Color iconColor,
@@ -47,7 +53,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
     String? subtitle,
     required bool value,
     required Color activeColor,
-    required ValueChanged<bool> onChanged,
+    required ValueChanged<bool>? onChanged,
   }) {
     return Material(
       color: Colors.transparent,
@@ -76,6 +82,8 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
     const Color darkBg = Colors.black;
     const Color cardBg = Color(0xFF1E1E26);
     const Color primaryColor = Color(0xFFFF4B2B);
+    const Color neonBlue = Color(0xFF00E5FF);
+    final bool notifyAllOn = _shared.notifyAll;
 
     return Scaffold(
       backgroundColor: darkBg,
@@ -95,6 +103,110 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16.0),
         children: [
+          // ==================== 0. 通知與提醒設定 ====================
+          const Text(
+            '通知與提醒設定',
+            style: TextStyle(color: Colors.white54, fontSize: 12, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: notifyAllOn
+                    ? neonBlue.withValues(alpha: 0.25)
+                    : Colors.white10,
+              ),
+            ),
+            child: Column(
+              children: [
+                _buildPrivacySwitch(
+                  icon: notifyAllOn
+                      ? Icons.notifications_active_outlined
+                      : Icons.notifications_off_outlined,
+                  iconColor: notifyAllOn ? neonBlue : Colors.white38,
+                  title: '接收 App 即時通知總開關',
+                  subtitle: notifyAllOn
+                      ? '已開啟所有即時通知與未讀紅點提醒'
+                      : '已暫停接收所有即時通知提醒',
+                  value: _shared.notifyAll,
+                  activeColor: neonBlue,
+                  onChanged: (val) =>
+                      _onToggleNotification(() => _shared.notifyAll = val),
+                ),
+                const Divider(color: Colors.white10, height: 1),
+                AnimatedOpacity(
+                  opacity: notifyAllOn ? 1.0 : 0.42,
+                  duration: const Duration(milliseconds: 180),
+                  child: Column(
+                    children: [
+                      _buildPrivacySwitch(
+                        icon: Icons.person_add_alt_1_outlined,
+                        iconColor: const Color(0xFFFFD700),
+                        title: '好友申請通知',
+                        value: _shared.notifyFriendRequest,
+                        activeColor: neonBlue,
+                        onChanged: notifyAllOn
+                            ? (val) => _onToggleNotification(
+                                () => _shared.notifyFriendRequest = val)
+                            : null,
+                      ),
+                      const Divider(color: Colors.white10, height: 1),
+                      _buildPrivacySwitch(
+                        icon: Icons.favorite_border_rounded,
+                        iconColor: const Color(0xFFFF4B72),
+                        title: '新增關注通知',
+                        value: _shared.notifyFollow,
+                        activeColor: neonBlue,
+                        onChanged: notifyAllOn
+                            ? (val) => _onToggleNotification(
+                                () => _shared.notifyFollow = val)
+                            : null,
+                      ),
+                      const Divider(color: Colors.white10, height: 1),
+                      _buildPrivacySwitch(
+                        icon: Icons.groups_outlined,
+                        iconColor: const Color(0xFFFFF01F),
+                        title: '群組訊息通知',
+                        value: _shared.notifyGroupMessage,
+                        activeColor: neonBlue,
+                        onChanged: notifyAllOn
+                            ? (val) => _onToggleNotification(
+                                () => _shared.notifyGroupMessage = val)
+                            : null,
+                      ),
+                      const Divider(color: Colors.white10, height: 1),
+                      _buildPrivacySwitch(
+                        icon: Icons.chat_bubble_outline_rounded,
+                        iconColor: neonBlue,
+                        title: '私訊聊天通知',
+                        value: _shared.notifyDirectMessage,
+                        activeColor: neonBlue,
+                        onChanged: notifyAllOn
+                            ? (val) => _onToggleNotification(
+                                () => _shared.notifyDirectMessage = val)
+                            : null,
+                      ),
+                      const Divider(color: Colors.white10, height: 1),
+                      _buildPrivacySwitch(
+                        icon: Icons.local_activity_outlined,
+                        iconColor: const Color(0xFFFFF01F),
+                        title: '同城新活動通知',
+                        value: _shared.notifyNewActivity,
+                        activeColor: neonBlue,
+                        onChanged: notifyAllOn
+                            ? (val) => _onToggleNotification(
+                                () => _shared.notifyNewActivity = val)
+                            : null,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
           // ==================== 1. 好友與互動隱私 ====================
           const Text(
             '好友與互動隱私',

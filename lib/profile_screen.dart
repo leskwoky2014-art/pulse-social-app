@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
@@ -10,6 +11,8 @@ import 'app_shared_state.dart';
 import 'auth_screen.dart';
 import 'blacklist_screen.dart';
 import 'edit_avatar_screen.dart';
+import 'extra_quiz_screen.dart';
+import 'features/chahua_avatar/chahua_avatar.dart';
 import 'mbti_quiz_screen.dart';
 import 'privacy_settings_screen.dart';
 import 'profile_activity_interests_tabs_section.dart';
@@ -33,13 +36,6 @@ class _MyProfileScreenState extends State<MyProfileScreen>
   static const int _maxBannerLineChars = 13;
   static const String _boyStyleVideoAsset = 'assets/images/style_boy.mp4';
   static const String _girlStyleVideoAsset = 'assets/images/style_girl.mp4';
-  // 若你的店鋪圖是 .png，把這裡的 .jpg 改成 .png 即可
-  static const _fashionCoverOptions = [
-    {'label': '服飾精品店', 'asset': 'assets/images/dress_shop.jpg'},
-    {'label': '美妝保養店', 'asset': 'assets/images/beauty_shop.jpg'},
-    {'label': '髮型造型店', 'asset': 'assets/images/hair_shop.jpg'},
-    {'label': '鞋履潮流店', 'asset': 'assets/images/shoes_shop.jpg'},
-  ];
 
   final AppSharedState _shared = AppSharedState.instance;
   final SupabaseClient _supabase = Supabase.instance.client;
@@ -72,7 +68,12 @@ class _MyProfileScreenState extends State<MyProfileScreen>
   String _avatarUrl = '';
   String _dynamicAvatarUrl = '';
   String _activeAvatarType = 'static';
+  double _dynamicAvatarScale = 1.0;
+  double _dynamicAvatarDx = 0.0;
+  double _dynamicAvatarDy = 0.0;
   String _fashionCoverAsset = 'assets/images/dress_shop.jpg';
+  String _enneagramBadge = '';
+  String _iqBadge = '';
   List _profilePhotos = ['', '', '', ''];
   String _userBio = '登入後編輯個性簽名與個人資料';
   String _birthDateText = '--/--';
@@ -369,29 +370,72 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     } catch (_) {}
   }
 
-  Future<void> _saveFashionCoverToSupabase(String nextAsset) async {
-    final String cleanAsset = nextAsset.trim();
-    if (cleanAsset.isEmpty || _isSavingFashionCover) return;
-    setState(() {
-      _fashionCoverAsset = cleanAsset;
+  AvatarConfig _resolveEffectiveAvatarConfig() {
+    if (_shared.hasLoadedAvatarProfile) {
+      return _shared.currentAvatarConfig;
+    }
+    return AvatarConfig(
+      gender: _gender == '男' ? AvatarGender.male : AvatarGender.female,
+      stageTheme: AvatarCatalog.stageThemeFromLegacyAsset(_fashionCoverAsset),
+    );
+  }
+
+  Future<void> _openChahuaAvatarStudio() async {
+    if (!await _ensureLoggedIn('請先登入或註冊以編輯 2.5D 時尚造型')) return;
+    if (_isDisposed || !mounted) return;
+    final AvatarConfig initialConfig = _resolveEffectiveAvatarConfig();
+    final int initialPoints = _shared.fashionPoints;
+    final Set<String> initialOwned = Set<String>.from(_shared.ownedAvatarSkus);
+
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ChahuaAvatarStudioPage(
+          initialConfig: initialConfig,
+          initialFashionPoints: initialPoints,
+          initialOwnedSkus: initialOwned,
+          onSave: (result) {
+            unawaited(_persistAvatarStudioResult(result));
+          },
+        ),
+      ),
+    );
+    if (!_isDisposed && mounted && _shared.hasLoadedAvatarProfile) {
+      setState(() {
+        _fashionCoverAsset = AvatarCatalog.legacyAssetFromStageTheme(
+          _shared.currentAvatarConfig.stageTheme,
+        );
+      });
+    }
+  }
+
+  Future<void> _persistAvatarStudioResult(ChahuaAvatarSaveResult result) async {
+    if (_isSavingFashionCover) return;
+    if (!_isDisposed && mounted) {
+      setState(() {
+        _isSavingFashionCover = true;
+        _fashionCoverAsset =
+            AvatarCatalog.legacyAssetFromStageTheme(result.config.stageTheme);
+      });
+    } else {
       _isSavingFashionCover = true;
-    });
-    if (!_isLoggedIn || _currentUserId.isEmpty) {
-      _isSavingFashionCover = false;
-      return;
     }
     try {
-      await _supabase
-          .from('profiles')
-          .update({'fashion_cover': cleanAsset}).eq('id', _currentUserId);
-      _shared.notifyStateChanged();
+      final bool syncedCloud = await _shared.saveCurrentAvatarToSupabase(
+        config: result.config,
+        remainingPoints: result.remainingPoints,
+        ownedSkus: result.ownedSkus,
+      );
       if (!_isDisposed && mounted) {
-        _showProfileFlyBanner('時尚封面已儲存', accentColor: _neonBlue);
+        _showProfileFlyBanner(
+          syncedCloud ? '2.5D 時尚造型已同步雲端 ✨' : '造型已更新並保存 ✨',
+          accentColor: _neonBlue,
+        );
       }
     } catch (e) {
-      debugPrint('❌ 儲存時尚封面至 Supabase 失敗: $e');
+      debugPrint('❌ 儲存 2.5D 時尚造型失敗: $e');
       if (!_isDisposed && mounted) {
-        _showProfileFlyBanner('封面同步失敗', accentColor: const Color(0xFFFF4B2B));
+        _showProfileFlyBanner('造型同步失敗', accentColor: const Color(0xFFFF4B2B));
       }
     } finally {
       if (!_isDisposed && mounted) {
@@ -400,109 +444,6 @@ class _MyProfileScreenState extends State<MyProfileScreen>
         _isSavingFashionCover = false;
       }
     }
-  }
-
-  void _openFashionCoverPickerDialog() async {
-    if (!await _ensureLoggedIn('請先登入或註冊以設定時尚封面')) return;
-    if (_isDisposed || !mounted) return;
-    showDialog(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: const Color(0xFF151C2B),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: _neonBlue.withValues(alpha: 0.45)),
-        ),
-        title: const Text(
-          '選擇你的時尚封面',
-          style: TextStyle(
-            color: _neonBlue,
-            fontSize: 16,
-            fontWeight: _thinWeight,
-          ),
-        ),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: GridView.builder(
-            shrinkWrap: true,
-            itemCount: _fashionCoverOptions.length,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 10,
-              childAspectRatio: 0.78,
-            ),
-            itemBuilder: (context, index) {
-              final Map<String, String> opt = _fashionCoverOptions[index];
-              final String assetPath = opt['asset'] ?? '';
-              final String label = opt['label'] ?? '';
-              final bool isSelected = _fashionCoverAsset == assetPath;
-              return GestureDetector(
-                onTap: () {
-                  Navigator.pop(dialogContext);
-                  unawaited(_saveFashionCoverToSupabase(assetPath));
-                },
-                child: Container(
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0A0F1D),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: isSelected ? _neonYellow : Colors.white24,
-                      width: isSelected ? 2.0 : 1.0,
-                    ),
-                  ),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Image.asset(
-                        assetPath,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Center(
-                          child: Text(
-                            label,
-                            style: const TextStyle(
-                                color: Colors.white70, fontSize: 12),
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 6, vertical: 5),
-                          color: Colors.black.withValues(alpha: 0.72),
-                          child: Text(
-                            label,
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: isSelected ? _neonYellow : Colors.white,
-                              fontSize: 11.5,
-                              fontWeight: _thinWeight,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('關閉',
-                style: TextStyle(color: Colors.white54, fontWeight: _thinWeight)),
-          ),
-        ],
-      ),
-    );
   }
 
   String _hashPassword(String raw) {
@@ -516,7 +457,12 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     _avatarUrl = '';
     _dynamicAvatarUrl = '';
     _activeAvatarType = 'static';
+    _dynamicAvatarScale = 1.0;
+    _dynamicAvatarDx = 0.0;
+    _dynamicAvatarDy = 0.0;
     _fashionCoverAsset = 'assets/images/dress_shop.jpg';
+    _enneagramBadge = '';
+    _iqBadge = '';
     _profilePhotos = ['', '', '', ''];
     _userBio = '登入後編輯個性簽名與個人資料';
     _birthDateText = '--/--';
@@ -973,9 +919,15 @@ class _MyProfileScreenState extends State<MyProfileScreen>
       if (activeUid.isEmpty) {
         _clearGuestProfileState();
       } else {
+        _dynamicAvatarScale = 1.0;
+        _dynamicAvatarDx = 0.0;
+        _dynamicAvatarDy = 0.0;
+        _enneagramBadge = '';
+        _iqBadge = '';
         _nickname = _shared.currentUserName.isNotEmpty
             ? _shared.currentUserName
             : '用戶';
+        unawaited(_loadExtraQuizBadges());
       }
     }
   }
@@ -1357,6 +1309,10 @@ class _MyProfileScreenState extends State<MyProfileScreen>
         }
         final String nextGender = (data['gender'] as String?) ?? _gender;
         final String dbCover = (data['fashion_cover'] ?? '').toString().trim();
+        if (data['avatar_config'] != null || !_shared.hasLoadedAvatarProfile) {
+          _shared.hydrateCurrentAvatarFromProfileRow(data);
+        }
+        unawaited(_loadExtraQuizBadges());
         setState(() {
           _nickname = (data['nickname'] as String?)?.trim().isNotEmpty == true
               ? data['nickname'] as String
@@ -1369,6 +1325,12 @@ class _MyProfileScreenState extends State<MyProfileScreen>
           _dynamicAvatarUrl = (data['dynamic_avatar_url'] as String?) ?? '';
           _activeAvatarType =
               (data['active_avatar_type'] as String?) ?? 'static';
+          _dynamicAvatarScale =
+              _parseDynamicDouble(data['dynamic_avatar_scale'], 1.0);
+          _dynamicAvatarDx =
+              _parseDynamicDouble(data['dynamic_avatar_dx'], 0.0);
+          _dynamicAvatarDy =
+              _parseDynamicDouble(data['dynamic_avatar_dy'], 0.0);
           if (dbCover.isNotEmpty) {
             _fashionCoverAsset = dbCover;
           }
@@ -1399,6 +1361,14 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     }
   }
 
+  double _parseDynamicDouble(dynamic raw, double fallback) {
+    if (raw == null) return fallback;
+    final double? parsed =
+        raw is num ? raw.toDouble() : double.tryParse(raw.toString().trim());
+    if (parsed == null || !parsed.isFinite) return fallback;
+    return parsed;
+  }
+
   String _resolveProfileDisplayImageUrl() {
     if (!_isLoggedIn) return '';
     if (_shared.isMonthlyCardActive &&
@@ -1408,12 +1378,90 @@ class _MyProfileScreenState extends State<MyProfileScreen>
       if (lower.contains('.jpg') ||
           lower.contains('.jpeg') ||
           lower.contains('.png') ||
+          lower.contains('.apng') ||
           lower.contains('.webp') ||
           lower.contains('.gif')) {
         return _dynamicAvatarUrl;
       }
     }
     return _avatarUrl;
+  }
+
+  Widget _buildProfileCircleAvatar({
+    required String displayAvatarUrl,
+    required bool isDynamic,
+    double diameter = 60,
+  }) {
+    const Widget fallbackIcon = Center(
+      child: Icon(
+        Icons.person,
+        size: 40,
+        color: Colors.white38,
+      ),
+    );
+    final String cleanUrl = displayAvatarUrl.trim();
+    if (cleanUrl.isEmpty) {
+      return SizedBox(
+        width: diameter,
+        height: diameter,
+        child: const ClipOval(
+          child: ColoredBox(
+            color: Color(0xFF2C2C38),
+            child: fallbackIcon,
+          ),
+        ),
+      );
+    }
+
+    Widget imageWidget = kIsWeb
+        ? Image.network(
+            cleanUrl,
+            fit: BoxFit.cover,
+            width: diameter,
+            height: diameter,
+            errorBuilder: (context, error, stackTrace) => fallbackIcon,
+          )
+        : CachedNetworkImage(
+            imageUrl: cleanUrl,
+            fit: BoxFit.cover,
+            width: diameter,
+            height: diameter,
+            memCacheWidth: isDynamic ? null : 240,
+            fadeInDuration: Duration.zero,
+            fadeOutDuration: Duration.zero,
+            placeholder: (context, url) => fallbackIcon,
+            errorWidget: (context, url, error) => fallbackIcon,
+          );
+
+    if (isDynamic) {
+      final double s = _dynamicAvatarScale.clamp(0.8, 3.0);
+      final bool isLegacyPx =
+          _dynamicAvatarDx.abs() > 1.5 || _dynamicAvatarDy.abs() > 1.5;
+      final double tx = isLegacyPx
+          ? (_dynamicAvatarDx / 220.0) * diameter
+          : _dynamicAvatarDx.clamp(-0.6, 0.6) * diameter;
+      final double ty = isLegacyPx
+          ? (_dynamicAvatarDy / 220.0) * diameter
+          : _dynamicAvatarDy.clamp(-0.6, 0.6) * diameter;
+      imageWidget = Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.identity()
+          ..translateByDouble(tx, ty, 0.0, 1.0)
+          ..scaleByDouble(s, s, 1.0, 1.0),
+        child: imageWidget,
+      );
+    }
+
+    return SizedBox(
+      width: diameter,
+      height: diameter,
+      child: ClipOval(
+        child: ColoredBox(
+          color: const Color(0xFF2C2C38),
+          child: imageWidget,
+        ),
+      ),
+    );
   }
 
   Future<void> _loadMyGroupsFromSupabase() async {
@@ -1571,6 +1619,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
 
   void _openWalletAndRefresh() async {
     if (!await _ensureLoggedIn('請先登入或註冊以進入錢包')) return;
+    if (_isDisposed || !mounted) return;
     _shared.pushAndRefresh(
       context,
       const WalletScreen(),
@@ -1587,6 +1636,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
 
   void _onTapPhotoSlot(int slotIndex) async {
     if (!await _ensureLoggedIn('請先登入或註冊以管理主頁相片')) return;
+    if (_isDisposed || !mounted) return;
     final bool isUnlocked = slotIndex < 2 || _shared.isMonthlyCardActive;
     if (!isUnlocked) {
       _showProfileFlyBanner(
@@ -1623,6 +1673,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
 
   void _onTapMbtiCard() async {
     if (!await _ensureLoggedIn('請先登入或註冊以進行 MBTI 測驗')) return;
+    if (_isDisposed || !mounted) return;
     final String currentMbti = _shared.userMbti.trim();
     final bool alreadyTested = currentMbti.isNotEmpty;
     const int quizPointsCost = 20;
@@ -1752,8 +1803,55 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     );
   }
 
-  void _showComingSoonTooltip() {
-    _showProfileFlyBanner('測驗即將上線', accentColor: _neonBlue);
+  Future<void> _loadExtraQuizBadges() async {
+    final String uid = _currentUserId;
+    if (uid.isEmpty) {
+      if (!_isDisposed && mounted) {
+        setState(() {
+          _enneagramBadge = '';
+          _iqBadge = '';
+        });
+      }
+      return;
+    }
+    final results = await Future.wait([
+      ExtraQuizStorage.loadBadge(ExtraQuizMode.enneagram, uid),
+      ExtraQuizStorage.loadBadge(ExtraQuizMode.iq, uid),
+    ]);
+    if (_isDisposed || !mounted || _currentUserId != uid) return;
+    setState(() {
+      _enneagramBadge = results[0];
+      _iqBadge = results[1];
+    });
+  }
+
+  Future<void> _openExtraQuiz(ExtraQuizMode mode) async {
+    final String label =
+        mode == ExtraQuizMode.enneagram ? '九型人格測試' : 'IQ 智商測試';
+    if (!await _ensureLoggedIn('請先登入或註冊以開始$label')) return;
+    if (_isDisposed || !mounted) return;
+    final String quizUid = _currentUserId;
+    final String? badge = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ExtraQuizScreen(
+          mode: mode,
+          userId: quizUid,
+        ),
+      ),
+    );
+    if (_isDisposed || !mounted || _currentUserId != quizUid) return;
+    if (badge != null && badge.trim().isNotEmpty) {
+      setState(() {
+        if (mode == ExtraQuizMode.enneagram) {
+          _enneagramBadge = badge.trim();
+        } else {
+          _iqBadge = badge.trim();
+        }
+      });
+    } else {
+      unawaited(_loadExtraQuizBadges());
+    }
   }
 
   Widget _buildSingleMbtiImage(String mbtiCode) {
@@ -1881,6 +1979,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
 
   void _showEditInterestTagsDialog() async {
     if (!await _ensureLoggedIn('請先登入或註冊以編輯愛好標籤')) return;
+    if (_isDisposed || !mounted) return;
     final List workingTags = List.from(_shared.userInterestTags);
     showDialog(
       context: context,
@@ -2062,6 +2161,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
 
   void _showMonthlyCardInfoDialog() async {
     if (!await _ensureLoggedIn('請先登入或註冊以查看 PULSE月卡權益')) return;
+    if (_isDisposed || !mounted) return;
     showDialog(
       context: context,
       builder: (dialogContext) {
@@ -2174,6 +2274,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
     try {
       await _supabase.from('profiles').delete().eq('id', cleanUid);
       _shared.switchUserCleanRelationCache('', newName: '遊客');
+      await _shared.clearPersistedLoginSession();
       _lastLoadedUserId = '';
       _clearGuestProfileState();
       try {
@@ -2348,6 +2449,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                                 row['password_hash'].toString().trim();
                           }
                         } catch (_) {}
+                        if (!dialogContext.mounted) return;
                         final String enteredHash = _hashPassword(enteredPwd);
                         if (storedHash.isNotEmpty) {
                           if (enteredHash != storedHash) {
@@ -2383,6 +2485,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
 
   void _showSettingsBottomSheet() async {
     if (!await _ensureLoggedIn('請先登入或註冊以管理帳號設定')) return;
+    if (_isDisposed || !mounted) return;
     showModalBottomSheet(
       context: context,
       backgroundColor: const Color(0xFF1E1E26),
@@ -2460,6 +2563,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                 onTap: () async {
                   Navigator.pop(sheetContext);
                   _shared.switchUserCleanRelationCache('', newName: '遊客');
+                  await _shared.clearPersistedLoginSession();
                   _lastLoadedUserId = '';
                   _clearGuestProfileState();
                   try {
@@ -2502,6 +2606,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
 
   void _showEditBioDialog() async {
     if (!await _ensureLoggedIn('請先登入或註冊以編輯個性簽名')) return;
+    if (_isDisposed || !mounted) return;
     final TextEditingController bioController =
         TextEditingController(text: _userBio);
     bool disposed = false;
@@ -2558,136 +2663,91 @@ class _MyProfileScreenState extends State<MyProfileScreen>
   }
 
   Widget _buildRightFashionCoverSlot() {
-    final String coverAsset = _fashionCoverAsset.trim().isNotEmpty
-        ? _fashionCoverAsset.trim()
-        : 'assets/images/dress_shop.jpg';
-    return Container(
+    final AvatarConfig effectiveAvatar = _resolveEffectiveAvatarConfig();
+    return AvatarProfileCoverPane(
+      config: effectiveAvatar,
       height: 412,
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: Colors.black,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _neonBlue.withValues(alpha: 0.28)),
-      ),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Image.asset(
-            coverAsset,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => Container(
-              color: const Color(0xFF0A0F1D),
-              alignment: Alignment.center,
-              child: const Text(
-                '時尚封面',
-                style: TextStyle(
-                  color: Colors.white54,
-                  fontSize: 14,
-                  fontWeight: _thinWeight,
-                ),
-              ),
-            ),
-          ),
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.black.withValues(alpha: 0.72),
-                    Colors.black.withValues(alpha: 0.10),
-                    Colors.black.withValues(alpha: 0.76),
-                  ],
-                  stops: const [0.0, 0.5, 1.0],
-                ),
-              ),
-            ),
-          ),
-          Align(
-            alignment: Alignment.topCenter,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 12, left: 8, right: 8),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '時尚封面',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w400,
-                      letterSpacing: 1.0,
-                      shadows: [
-                        Shadow(
-                          color: _neonBlue.withValues(alpha: 0.85),
-                          blurRadius: 10,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  GestureDetector(
-                    onTap: _isSavingFashionCover
-                        ? null
-                        : _openFashionCoverPickerDialog,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0A2E42).withValues(alpha: 0.88),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: _neonBlue.withValues(alpha: 0.85),
-                          width: 1.0,
-                        ),
-                      ),
-                      child: Text(
-                        _isSavingFashionCover ? '儲存中...' : '換風格',
-                        style: const TextStyle(
-                          color: _neonBlue,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w400,
-                        ),
-                      ),
-                    ),
+      borderRadius: 14,
+      borderColor: _neonBlue.withValues(alpha: 0.34),
+      topOverlay: Padding(
+        padding: const EdgeInsets.only(top: 12, left: 8, right: 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '時尚封面',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 15,
+                fontWeight: FontWeight.w400,
+                letterSpacing: 1.0,
+                shadows: [
+                  Shadow(
+                    color: _neonBlue.withValues(alpha: 0.85),
+                    blurRadius: 10,
                   ),
                 ],
               ),
             ),
-          ),
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 12, left: 8, right: 8),
-              child: GestureDetector(
-                onTap: _openWalletAndRefresh,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.78),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: _neonYellow.withValues(alpha: 0.8),
-                      width: 0.9,
-                    ),
+            const SizedBox(height: 8),
+            GestureDetector(
+              onTap: _isSavingFashionCover ? null : _openChahuaAvatarStudio,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0A2E42).withValues(alpha: 0.86),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: _neonBlue.withValues(alpha: 0.88),
+                    width: 1.0,
                   ),
-                  child: const Text(
-                    '進入錢包',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: _neonYellow,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w400,
+                  boxShadow: [
+                    BoxShadow(
+                      color: _neonBlue.withValues(alpha: 0.32),
+                      blurRadius: 8,
                     ),
+                  ],
+                ),
+                child: Text(
+                  _isSavingFashionCover ? '儲存中...' : '換風格',
+                  style: const TextStyle(
+                    color: _neonBlue,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
               ),
             ),
+          ],
+        ),
+      ),
+      bottomOverlay: Padding(
+        padding: const EdgeInsets.only(bottom: 12, left: 8, right: 8),
+        child: GestureDetector(
+          onTap: _openWalletAndRefresh,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.78),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: _neonYellow.withValues(alpha: 0.84),
+                width: 0.9,
+              ),
+            ),
+            child: const Text(
+              '進入錢包',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: _neonYellow,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w400,
+              ),
+            ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -2723,6 +2783,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                               if (!await _ensureLoggedIn('請先登入或註冊以更換頭像')) {
                                 return;
                               }
+                              if (_isDisposed || !context.mounted) return;
                               Navigator.push(
                                 context,
                                 MaterialPageRoute(
@@ -2737,17 +2798,14 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                             child: Stack(
                               alignment: Alignment.bottomRight,
                               children: [
-                                CircleAvatar(
-                                  radius: 30,
-                                  backgroundColor: const Color(0xFF2C2C38),
-                                  backgroundImage: displayAvatarUrl.isNotEmpty
-                                      ? CachedNetworkImageProvider(
-                                          displayAvatarUrl)
-                                      : null,
-                                  child: displayAvatarUrl.isEmpty
-                                      ? const Icon(Icons.person,
-                                          size: 40, color: Colors.white38)
-                                      : null,
+                                _buildProfileCircleAvatar(
+                                  displayAvatarUrl: displayAvatarUrl,
+                                  isDynamic: _shared.isMonthlyCardActive &&
+                                      _activeAvatarType == 'dynamic' &&
+                                      _dynamicAvatarUrl.trim().isNotEmpty &&
+                                      displayAvatarUrl.trim() ==
+                                          _dynamicAvatarUrl.trim(),
+                                  diameter: 60,
                                 ),
                                 Container(
                                   padding: const EdgeInsets.all(3),
@@ -3094,61 +3152,176 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                                       ),
                                     ),
                                   ),
-                                  Tooltip(
-                                    message: '即將上線',
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 10, vertical: 6),
+                                  Container(
+                                    height: 92,
+                                    width: double.infinity,
+                                    clipBehavior: Clip.antiAlias,
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFF1E1E26),
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(color: Colors.white24),
+                                      color: const Color(0xFF0A0F1D),
+                                      borderRadius: const BorderRadius.vertical(
+                                        bottom: Radius.circular(12),
+                                      ),
+                                      border: Border.all(
+                                        color: Colors.white
+                                            .withValues(alpha: 0.12),
+                                        width: 1.0,
+                                      ),
                                     ),
-                                    textStyle: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 11,
-                                        fontWeight: _thinWeight),
-                                    child: MouseRegion(
-                                      cursor: SystemMouseCursors.click,
-                                      child: GestureDetector(
-                                        onTap: _showComingSoonTooltip,
-                                        child: Container(
-                                          height: 92,
-                                          width: double.infinity,
-                                          clipBehavior: Clip.antiAlias,
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFF0A0F1D),
-                                            borderRadius:
-                                                const BorderRadius.vertical(
-                                              bottom: Radius.circular(12),
-                                            ),
-                                            border: Border.all(
-                                              color: Colors.white
-                                                  .withValues(alpha: 0.12),
-                                              width: 1.0,
-                                            ),
-                                          ),
-                                          child: Image.asset(
-                                            'assets/images/MBTI/MBTI_cover_below.jpg',
-                                            fit: BoxFit.cover,
-                                            gaplessPlayback: true,
-                                            errorBuilder: (_, __, ___) =>
-                                                Container(
-                                              color: const Color(0xFF131A2B),
-                                              child: const Center(
-                                                child: Text(
-                                                  '九型人格測驗  |  IQ 智商測試\n(即將上線)',
-                                                  textAlign: TextAlign.center,
-                                                  style: TextStyle(
-                                                    color: Colors.white54,
-                                                    fontSize: 12,
-                                                    fontWeight: _thinWeight,
-                                                  ),
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        Image.asset(
+                                          'assets/images/MBTI/MBTI_cover_below.jpg',
+                                          fit: BoxFit.cover,
+                                          gaplessPlayback: true,
+                                          errorBuilder: (_, __, ___) =>
+                                              Container(
+                                            color: const Color(0xFF131A2B),
+                                            child: const Center(
+                                              child: Text(
+                                                '九型人格測試  |  IQ 智商測試',
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                  color: Colors.white70,
+                                                  fontSize: 12,
+                                                  fontWeight: _thinWeight,
                                                 ),
                                               ),
                                             ),
                                           ),
                                         ),
-                                      ),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: MouseRegion(
+                                                cursor:
+                                                    SystemMouseCursors.click,
+                                                child: GestureDetector(
+                                                  behavior:
+                                                      HitTestBehavior.opaque,
+                                                  onTap: () => _openExtraQuiz(
+                                                      ExtraQuizMode.enneagram),
+                                                  child: Align(
+                                                    alignment:
+                                                        Alignment.bottomCenter,
+                                                    child: _enneagramBadge
+                                                            .isNotEmpty
+                                                        ? Container(
+                                                            margin:
+                                                                const EdgeInsets
+                                                                    .only(
+                                                                    bottom: 5),
+                                                            padding:
+                                                                const EdgeInsets
+                                                                    .symmetric(
+                                                                    horizontal:
+                                                                        6,
+                                                                    vertical:
+                                                                        2),
+                                                            decoration:
+                                                                BoxDecoration(
+                                                              color: Colors
+                                                                  .black
+                                                                  .withValues(
+                                                                      alpha:
+                                                                          0.72),
+                                                              borderRadius:
+                                                                  BorderRadius
+                                                                      .circular(
+                                                                          99),
+                                                              border: Border.all(
+                                                                  color: _neonBlue
+                                                                      .withValues(
+                                                                          alpha:
+                                                                              0.75),
+                                                                  width: 0.8),
+                                                            ),
+                                                            child: Text(
+                                                              _enneagramBadge,
+                                                              maxLines: 1,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style:
+                                                                  const TextStyle(
+                                                                color:
+                                                                    _neonBlue,
+                                                                fontSize: 9.5,
+                                                              ),
+                                                            ),
+                                                          )
+                                                        : const SizedBox
+                                                            .shrink(),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            Expanded(
+                                              child: MouseRegion(
+                                                cursor:
+                                                    SystemMouseCursors.click,
+                                                child: GestureDetector(
+                                                  behavior:
+                                                      HitTestBehavior.opaque,
+                                                  onTap: () => _openExtraQuiz(
+                                                      ExtraQuizMode.iq),
+                                                  child: Align(
+                                                    alignment:
+                                                        Alignment.bottomCenter,
+                                                    child: _iqBadge.isNotEmpty
+                                                        ? Container(
+                                                            margin:
+                                                                const EdgeInsets
+                                                                    .only(
+                                                                    bottom: 5),
+                                                            padding:
+                                                                const EdgeInsets
+                                                                    .symmetric(
+                                                                    horizontal:
+                                                                        6,
+                                                                    vertical:
+                                                                        2),
+                                                            decoration:
+                                                                BoxDecoration(
+                                                              color: Colors
+                                                                  .black
+                                                                  .withValues(
+                                                                      alpha:
+                                                                          0.72),
+                                                              borderRadius:
+                                                                  BorderRadius
+                                                                      .circular(
+                                                                          99),
+                                                              border: Border.all(
+                                                                  color: _neonYellow
+                                                                      .withValues(
+                                                                          alpha:
+                                                                              0.8),
+                                                                  width: 0.8),
+                                                            ),
+                                                            child: Text(
+                                                              _iqBadge,
+                                                              maxLines: 1,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style:
+                                                                  const TextStyle(
+                                                                color:
+                                                                    _neonYellow,
+                                                                fontSize: 9.5,
+                                                              ),
+                                                            ),
+                                                          )
+                                                        : const SizedBox
+                                                            .shrink(),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ],
@@ -3263,8 +3436,7 @@ class _MyProfileScreenState extends State<MyProfileScreen>
                 ? CachedNetworkImage(
                     imageUrl: photoUrl,
                     fit: BoxFit.cover,
-                    memCacheWidth: 160,
-                    memCacheHeight: 160,
+                    memCacheWidth: 240,
                     fadeInDuration: Duration.zero,
                     fadeOutDuration: Duration.zero,
                     placeholder: (_, __) => const Center(

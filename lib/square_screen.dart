@@ -623,6 +623,7 @@ class _SquareScreenState extends State<SquareScreen>
 
   Future<void> _deletePostOptimistic(Map post) async {
     if (!await _ensureLoggedIn('請先登入或註冊以刪除動態')) return;
+    if (_isDisposed || !mounted) return;
     final String postId = (post['id'] ?? '').toString().trim();
     if (postId.isEmpty) return;
     final bool? confirmed = await showDialog<bool>(
@@ -686,6 +687,7 @@ class _SquareScreenState extends State<SquareScreen>
 
   Future<void> _reportPost(Map post) async {
     if (!await _ensureLoggedIn('請先登入或註冊以舉報動態')) return;
+    if (_isDisposed || !mounted) return;
     final String postId = (post['id'] ?? '').toString().trim();
     if (postId.isEmpty) return;
     final String targetUid = (post['userId'] ?? '').toString().trim();
@@ -850,6 +852,7 @@ class _SquareScreenState extends State<SquareScreen>
 
   Future<void> _blacklistPostAuthor(Map post) async {
     if (!await _ensureLoggedIn('請先登入或註冊以拉黑用戶')) return;
+    if (_isDisposed || !mounted) return;
     final String targetUid = (post['userId'] ?? '').toString().trim();
     final String targetName = _resolvePostDisplayName(post);
     if (targetUid.isEmpty && targetName.isEmpty) return;
@@ -911,6 +914,7 @@ class _SquareScreenState extends State<SquareScreen>
 
   void _showMoreActionsSheet(Map post) async {
     if (!await _ensureLoggedIn('請先登入或註冊以使用更多操作')) return;
+    if (_isDisposed || !mounted) return;
     final bool isOwn = _isOwnPost(post);
     showModalBottomSheet(
       context: context,
@@ -1194,6 +1198,7 @@ class _SquareScreenState extends State<SquareScreen>
 
   Future<void> _openCreatePostPage() async {
     if (!await _ensureLoggedIn('請先登入或註冊以發布動態')) return;
+    if (_isDisposed || !mounted) return;
     _isOnSquareTab = false;
     _disposeFeedVideos();
     if (mounted && !_isDisposed) setState(() {});
@@ -1706,7 +1711,7 @@ class _SquareScreenState extends State<SquareScreen>
                                           '請先登入或註冊以查看個人主頁')) {
                                         return;
                                       }
-                                      if (_isDisposed || !mounted) return;
+                                      if (_isDisposed || !mounted || !context.mounted) return;
                                       _isOnSquareTab = false;
                                       _muteAndPauseAllVideos();
                                       setState(() {});
@@ -1817,7 +1822,7 @@ class _SquareScreenState extends State<SquareScreen>
                                             '請先登入或註冊以發表評論')) {
                                           return;
                                         }
-                                        if (_isDisposed || !mounted) return;
+                                        if (_isDisposed || !mounted || !context.mounted) return;
                                         _showCommentBottomSheet(context, post);
                                       },
                                     ),

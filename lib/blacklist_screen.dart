@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'app_shared_state.dart';
 
 // -----------------------------------------------------------------------------
 // 黑名單管理頁面 (blacklist_screen.dart)
@@ -22,9 +23,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
     setState(() {
       _blacklistUsers.removeWhere((user) => user['id'] == id);
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已成功將 "$name" 解除封鎖'), backgroundColor: Colors.green),
-    );
+    AppSharedState.instance.showTechBanner('已解除封鎖 $name');
   }
 
   @override

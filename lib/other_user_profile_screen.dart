@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
 import 'app_shared_state.dart';
 import 'chat_detail_screen.dart';
+import 'extra_quiz_screen.dart';
+import 'features/chahua_avatar/chahua_avatar.dart';
 import 'profile_activity_interests_tabs_section.dart';
 
 class OtherUserProfileDetailScreen extends StatefulWidget {
@@ -62,6 +65,7 @@ class _OtherUserProfileDetailScreenState
   String _targetUserId = '';
   String _targetMbti = '';
   String _targetFashionCover = 'assets/images/dress_shop.jpg';
+  AvatarConfig? _targetAvatarConfig;
   bool _hasMutatedRelation = false;
 
   late Map _profileData;
@@ -74,6 +78,9 @@ class _OtherUserProfileDetailScreenState
   String _targetAvatarUrl = '';
   String _targetDynamicAvatarUrl = '';
   String _targetActiveAvatarType = 'static';
+  double _dynamicAvatarScale = 1.0;
+  double _dynamicAvatarDx = 0.0;
+  double _dynamicAvatarDy = 0.0;
   bool _showBirthdayToViewer = true;
   bool _targetShowActivityRecord = true;
   bool _targetShowInterestTags = true;
@@ -845,6 +852,14 @@ class _OtherUserProfileDetailScreenState
     return true;
   }
 
+  double _parseDynamicDouble(dynamic raw, double fallback) {
+    if (raw == null) return fallback;
+    final double? parsed =
+        raw is num ? raw.toDouble() : double.tryParse(raw.toString().trim());
+    if (parsed == null || !parsed.isFinite) return fallback;
+    return parsed;
+  }
+
   String _resolveTargetAvatarUrl(bool isVip) {
     return _shared.resolveUserAvatarUrl({
       'monthly_card_days': isVip ? 30 : 0,
@@ -853,6 +868,83 @@ class _OtherUserProfileDetailScreenState
       'dynamic_avatar_url': _targetDynamicAvatarUrl,
       'avatar_url': _targetAvatarUrl,
     });
+  }
+
+  Widget _buildProfileCircleAvatar({
+    required String displayAvatarUrl,
+    required bool isDynamic,
+    double diameter = 60,
+  }) {
+    const Widget fallbackIcon = Center(
+      child: Icon(
+        Icons.person,
+        size: 40,
+        color: Colors.white38,
+      ),
+    );
+    final String cleanUrl = displayAvatarUrl.trim();
+    if (cleanUrl.isEmpty) {
+      return SizedBox(
+        width: diameter,
+        height: diameter,
+        child: const ClipOval(
+          child: ColoredBox(
+            color: Color(0xFF2C2C38),
+            child: fallbackIcon,
+          ),
+        ),
+      );
+    }
+
+    Widget imageWidget = kIsWeb
+        ? Image.network(
+            cleanUrl,
+            fit: BoxFit.cover,
+            width: diameter,
+            height: diameter,
+            errorBuilder: (context, error, stackTrace) => fallbackIcon,
+          )
+        : CachedNetworkImage(
+            imageUrl: cleanUrl,
+            fit: BoxFit.cover,
+            width: diameter,
+            height: diameter,
+            memCacheWidth: isDynamic ? null : 240,
+            fadeInDuration: Duration.zero,
+            fadeOutDuration: Duration.zero,
+            placeholder: (context, url) => fallbackIcon,
+            errorWidget: (context, url, error) => fallbackIcon,
+          );
+
+    if (isDynamic) {
+      final double s = _dynamicAvatarScale.clamp(0.8, 3.0);
+      final bool isLegacyPx =
+          _dynamicAvatarDx.abs() > 1.5 || _dynamicAvatarDy.abs() > 1.5;
+      final double tx = isLegacyPx
+          ? (_dynamicAvatarDx / 220.0) * diameter
+          : _dynamicAvatarDx.clamp(-0.6, 0.6) * diameter;
+      final double ty = isLegacyPx
+          ? (_dynamicAvatarDy / 220.0) * diameter
+          : _dynamicAvatarDy.clamp(-0.6, 0.6) * diameter;
+      imageWidget = Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.identity()
+          ..translateByDouble(tx, ty, 0.0, 1.0)
+          ..scaleByDouble(s, s, 1.0, 1.0),
+        child: imageWidget,
+      );
+    }
+
+    return SizedBox(
+      width: diameter,
+      height: diameter,
+      child: ClipOval(
+        child: ColoredBox(
+          color: const Color(0xFF2C2C38),
+          child: imageWidget,
+        ),
+      ),
+    );
   }
 
   void _applyDefaultSocialMetricsForId(String uid) {
@@ -881,6 +973,19 @@ class _OtherUserProfileDetailScreenState
           'status': 'accepted',
           'updated_at': DateTime.now().toUtc().toIso8601String(),
         });
+        final String myUid = _viewerId.trim();
+        final String myName = _shared.currentUserName.trim().isNotEmpty
+            ? _shared.currentUserName.trim()
+            : '用戶';
+        unawaited(_shared.sendUserNotification(
+          recipientId: targetUid,
+          category: 'follow',
+          title: '$myName 關注了你',
+          body: '點擊查看 $myName 的個人主頁',
+          targetType: 'profile',
+          targetId: myUid,
+          targetTitle: myName,
+        ));
       } else {
         await _supabase
             .from('friend_relations')
@@ -917,6 +1022,21 @@ class _OtherUserProfileDetailScreenState
         'was_former_friend': wasFormerFriend,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       });
+      if (!isRespondingToIncoming && status == 'pending') {
+        final String myUid = _viewerId.trim();
+        final String myName = _shared.currentUserName.trim().isNotEmpty
+            ? _shared.currentUserName.trim()
+            : '用戶';
+        unawaited(_shared.sendUserNotification(
+          recipientId: targetUid,
+          category: 'friend_request',
+          title: '$myName 申請加你為好友',
+          body: '前往好友頁查看並確認好友申請',
+          targetType: 'friends',
+          targetId: myUid,
+          targetTitle: myName,
+        ));
+      }
       _hasMutatedRelation = true;
     } catch (e) {
       debugPrint('❌ 同步好友關係失敗: $e');
@@ -1303,6 +1423,8 @@ class _OtherUserProfileDetailScreenState
           if (dbCover.isNotEmpty) {
             _targetFashionCover = dbCover;
           }
+          _targetAvatarConfig =
+              AvatarCatalog.parseAvatarConfigFromProfile(profile);
           if (foundId.isNotEmpty) {
             _profileData['userId'] = foundId;
             _profileData['memberCode'] = foundId;
@@ -1313,6 +1435,12 @@ class _OtherUserProfileDetailScreenState
               (profile['dynamic_avatar_url'] ?? '').toString();
           _targetActiveAvatarType =
               (profile['active_avatar_type'] ?? 'static').toString();
+          _dynamicAvatarScale =
+              _parseDynamicDouble(profile['dynamic_avatar_scale'], 1.0);
+          _dynamicAvatarDx =
+              _parseDynamicDouble(profile['dynamic_avatar_dx'], 0.0);
+          _dynamicAvatarDy =
+              _parseDynamicDouble(profile['dynamic_avatar_dy'], 0.0);
           _targetProfilePhotos = loadedPhotos;
           _profileData['interestCategories'] =
               _buildInterestCategoriesFromDbTags(profile['interest_tags']);
@@ -1836,48 +1964,79 @@ class _OtherUserProfileDetailScreenState
             ),
           ),
         ),
-        Tooltip(
-          message: '即將上線',
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        Container(
+          height: 92,
+          width: double.infinity,
+          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
-            color: const Color(0xFF1E1E26),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: _neonBlue),
+            color: const Color(0xFF0A0F1D),
+            borderRadius:
+                const BorderRadius.vertical(bottom: Radius.circular(12)),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.12),
+              width: 1.0,
+            ),
           ),
-          textStyle: const TextStyle(color: Colors.white, fontSize: 11),
-          child: MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              onTap: () => _showFlyBanner('九型IQ即將上線', accentColor: _neonBlue),
-              child: Container(
-                height: 92,
-                width: double.infinity,
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0A0F1D),
-                  borderRadius:
-                      const BorderRadius.vertical(bottom: Radius.circular(12)),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.12),
-                    width: 1.0,
-                  ),
-                ),
-                child: Image.asset(
-                  mbtiBelowPath,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Container(
-                    color: const Color(0xFF131A2B),
-                    child: const Center(
-                      child: Text(
-                        '九型人格測驗  |  IQ 智商測試\n(即將上線)',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.white54, fontSize: 12),
-                      ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Image.asset(
+                mbtiBelowPath,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => Container(
+                  color: const Color(0xFF131A2B),
+                  child: const Center(
+                    child: Text(
+                      '九型人格測試  |  IQ 智商測試',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white70, fontSize: 12),
                     ),
                   ),
                 ),
               ),
-            ),
+              Row(
+                children: [
+                  Expanded(
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ExtraQuizScreen(
+                                mode: ExtraQuizMode.enneagram,
+                                userId: _shared.resolveActiveUserIdentity(),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ExtraQuizScreen(
+                                mode: ExtraQuizMode.iq,
+                                userId: _shared.resolveActiveUserIdentity(),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ],
@@ -2126,8 +2285,7 @@ class _OtherUserProfileDetailScreenState
             ? CachedNetworkImage(
                 imageUrl: url,
                 fit: BoxFit.cover,
-                memCacheWidth: 120,
-                memCacheHeight: 120,
+                memCacheWidth: 240,
                 fadeInDuration: Duration.zero,
                 fadeOutDuration: Duration.zero,
                 errorWidget: (_, __, ___) => const Icon(
@@ -2518,90 +2676,58 @@ class _OtherUserProfileDetailScreenState
         : 'assets/images/dress_shop.jpg';
     final bool isMale = (_profileData['gender'] ?? '男').toString().trim() == '男';
     final String ownerTitle = isMale ? '他的造型' : '她的造型';
-    return Container(
+    final AvatarConfig displayConfig = _targetAvatarConfig ??
+        AvatarConfig(
+          gender: isMale ? AvatarGender.male : AvatarGender.female,
+          stageTheme: AvatarCatalog.stageThemeFromLegacyAsset(coverAsset),
+        );
+    return AvatarProfileCoverPane(
+      config: displayConfig,
       height: 412,
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: Colors.black,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _neonBlue.withValues(alpha: 0.25)),
+      borderRadius: 14,
+      borderColor: _neonBlue.withValues(alpha: 0.30),
+      topOverlay: Padding(
+        padding: const EdgeInsets.only(top: 12, left: 10, right: 10),
+        child: Text(
+          ownerTitle,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 15,
+            fontWeight: FontWeight.w400,
+            letterSpacing: 1.2,
+            shadows: [
+              Shadow(
+                color: _neonBlue.withValues(alpha: 0.85),
+                blurRadius: 10,
+              ),
+            ],
+          ),
+        ),
       ),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Image.asset(
-            coverAsset,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) =>
-                Container(color: const Color(0xFF0A0F1D)),
-          ),
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.black.withValues(alpha: 0.65),
-                    Colors.black.withValues(alpha: 0.12),
-                    Colors.black.withValues(alpha: 0.55),
-                  ],
-                  stops: const [0.0, 0.5, 1.0],
-                ),
+      bottomOverlay: IgnorePointer(
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 12, left: 8, right: 8),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.62),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: _neonBlue.withValues(alpha: 0.45),
+                width: 0.9,
+              ),
+            ),
+            child: const Text(
+              '點擊互動 ✨',
+              style: TextStyle(
+                color: Colors.white70,
+                fontSize: 10.5,
+                fontWeight: _thinWeight,
               ),
             ),
           ),
-          _buildTargetFlowOverlay(
-            startT: 0.0,
-            endT: 0.18,
-            peakAlpha: 0.28,
-            borderRadius: 14,
-          ),
-          Align(
-            alignment: Alignment.topCenter,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 14, left: 10, right: 10),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    ownerTitle,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w400,
-                      letterSpacing: 1.2,
-                      shadows: [
-                        Shadow(
-                          color: _neonBlue.withValues(alpha: 0.85),
-                          blurRadius: 10,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '即將上線',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: _neonYellow,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w400,
-                      letterSpacing: 1.2,
-                      shadows: [
-                        Shadow(
-                          color: Colors.black.withValues(alpha: 0.9),
-                          blurRadius: 8,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -2721,37 +2847,14 @@ class _OtherUserProfileDetailScreenState
                     children: [
                       Row(
                         children: [
-                          CircleAvatar(
-                            radius: 30,
-                            backgroundColor: const Color(0xFF2C2C38),
-                            child: ClipOval(
-                              child: displayAvatarUrl.isNotEmpty
-                                  ? CachedNetworkImage(
-                                      imageUrl: displayAvatarUrl,
-                                      width: 60,
-                                      height: 60,
-                                      fit: BoxFit.cover,
-                                      memCacheWidth: 160,
-                                      memCacheHeight: 160,
-                                      fadeInDuration: Duration.zero,
-                                      fadeOutDuration: Duration.zero,
-                                      placeholder: (_, __) => const Icon(
-                                        Icons.person,
-                                        size: 40,
-                                        color: Colors.white38,
-                                      ),
-                                      errorWidget: (_, __, ___) => const Icon(
-                                        Icons.person,
-                                        size: 40,
-                                        color: Colors.white38,
-                                      ),
-                                    )
-                                  : const Icon(
-                                      Icons.person,
-                                      size: 40,
-                                      color: Colors.white38,
-                                    ),
-                            ),
+                          _buildProfileCircleAvatar(
+                            displayAvatarUrl: displayAvatarUrl,
+                            isDynamic: isMonthlyCardActive &&
+                                _targetActiveAvatarType == 'dynamic' &&
+                                _targetDynamicAvatarUrl.trim().isNotEmpty &&
+                                displayAvatarUrl.trim() ==
+                                    _targetDynamicAvatarUrl.trim(),
+                            diameter: 60,
                           ),
                           const SizedBox(width: 14),
                           Expanded(

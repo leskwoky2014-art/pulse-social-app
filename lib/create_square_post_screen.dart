@@ -686,11 +686,9 @@ class _CreateSquarePostScreenState extends State<CreateSquarePostScreen> {
     final String? hitSensitive = _findSensitiveWord(text);
     if (hitSensitive != null) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('內容包含違規或敏感詞彙「$hitSensitive」，請修改後再發布'),
-            backgroundColor: Colors.redAccent,
-          ),
+        _shared.showTechBanner(
+          '含敏感詞「$hitSensitive」請修改',
+          accentColor: const Color(0xFFFF4B2B),
         );
       }
       return;
@@ -702,11 +700,9 @@ class _CreateSquarePostScreenState extends State<CreateSquarePostScreen> {
         _mediaPath.isNotEmpty || (_mediaBytes != null && _mediaBytes!.isNotEmpty);
     if (!hasCover && !hasMedia) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('請先選擇照片或短片後再發布'),
-            backgroundColor: Colors.redAccent,
-          ),
+        _shared.showTechBanner(
+          '請先選照片或短片',
+          accentColor: const Color(0xFFFF4B2B),
         );
       }
       return;
@@ -1029,31 +1025,6 @@ class _CreateSquarePostScreenState extends State<CreateSquarePostScreen> {
                             fontWeight: FontWeight.bold),
                       ),
                     ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.black45,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: _neonCyan.withValues(alpha: 0.2)),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.campaign_outlined,
-                      color: _neonCyan.withValues(alpha: 0.75), size: 18),
-                  const SizedBox(width: 8),
-                  Text(
-                    '廣告功能即將開放',
-                    style: TextStyle(
-                      color: _neonCyan.withValues(alpha: 0.85),
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
                 ],
               ),
             ),

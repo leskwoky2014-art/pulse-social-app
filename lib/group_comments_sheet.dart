@@ -179,12 +179,10 @@ class _GroupCommentsSheetState extends State<GroupCommentsSheet> {
 
     final gid = widget.groupId.trim();
     if (gid.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('示範組局無法寫入雲端留言',
-              style: TextStyle(fontWeight: _thinWeight)),
-          duration: Duration(seconds: 1),
-        ),
+      _shared.showTechBanner(
+        '示範組局無法雲端留言',
+        holdDuration: const Duration(seconds: 1),
+        accentColor: const Color(0xFFFFF01F),
       );
       return;
     }

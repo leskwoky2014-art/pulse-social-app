@@ -148,12 +148,10 @@ class _FullMemberListScreenState extends State<FullMemberListScreen> {
 
   void _showToast(String msg, {bool isError = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg, style: const TextStyle(fontWeight: _thinWeight)),
-        backgroundColor: isError ? Colors.redAccent : const Color(0xFF0E3A4A),
-        duration: const Duration(seconds: 2),
-      ),
+    _shared.showTechBanner(
+      msg,
+      accentColor:
+          isError ? const Color(0xFFFF4B2B) : const Color(0xFF00E5FF),
     );
   }
 
@@ -207,14 +205,14 @@ class _FullMemberListScreenState extends State<FullMemberListScreen> {
       return;
     }
     if (_currentAdminCount() >= _maxAdminCount) {
-      _showToast('管理成員已到上限（最多 $_maxAdminCount 名）', isError: true);
+      _showToast('管理員已達上限($_maxAdminCount名)', isError: true);
       return;
     }
     setState(() {
       (_localMembers[index] as Map)['role'] = '管理員';
     });
     _syncMembers();
-    _showToast('已將 $name 提升為管理員');
+    _showToast('已升 $name 為管理員');
   }
 
   void _demoteAdmin(int index, Map member) {
@@ -231,7 +229,7 @@ class _FullMemberListScreenState extends State<FullMemberListScreen> {
       (_localMembers[index] as Map)['role'] = '群友';
     });
     _syncMembers();
-    _showToast('已解除 $name 的管理員身份');
+    _showToast('已解除 $name 管理員');
   }
 
   void _confirmTransferHost(int targetIndex, Map targetMember) {

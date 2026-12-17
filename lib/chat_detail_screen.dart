@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:lottie/lottie.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
@@ -10,6 +12,7 @@ import 'chat_input_panel.dart';
 import 'group_detail_screen.dart';
 import 'other_user_profile_screen.dart';
 import 'profile_screen.dart';
+import 'services/location_service.dart';
 
 class ChatDetailScreen extends StatefulWidget {
   final String? groupId;
@@ -1611,6 +1614,186 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     return '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
   }
 
+  bool _isPublicOrDemoLiveRoom() {
+    final String gid = (widget.groupId ?? '').trim().toLowerCase();
+    final String title = widget.chatTitle.trim();
+    final String target = widget.targetUid.trim().toLowerCase();
+    const Set<String> publicIds = {
+      'sz',
+      'hk',
+      'live_sz',
+      'live_hk',
+      'city_sz',
+      'city_hk',
+    };
+    if (publicIds.contains(gid) || publicIds.contains(target)) return true;
+    if (title == '深圳即時聊天室' ||
+        title == '香港即時聊天室' ||
+        title.contains('即時聊天室') ||
+        title.contains('公共聊天室')) {
+      return true;
+    }
+    return false;
+  }
+
+  String _buildNotificationPreviewText(String rawText, String msgType) {
+    final String clean = rawText
+        .replaceAll(RegExp(r'\[emj:[^\]]+\]'), '[表情]')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    String preview;
+    if (msgType == 'sticker') {
+      preview = clean.isNotEmpty ? '[表情包] $clean' : '[表情包]';
+    } else if (msgType == 'mini_emoji') {
+      preview = '[表情]';
+    } else if (msgType == 'photo') {
+      preview = (clean.isEmpty || clean.startsWith('http')) ? '[圖片]' : clean;
+    } else if (msgType == 'location') {
+      preview = PickedLocation.formatPreviewText(rawText, msgType: 'location');
+    } else if (msgType == 'contact_card') {
+      preview = clean.isNotEmpty ? clean : '[個人名片]';
+    } else {
+      preview = clean.isNotEmpty ? clean : '[新訊息]';
+    }
+    if (preview.length > 60) {
+      return '${preview.substring(0, 60)}...';
+    }
+    return preview;
+  }
+
+  Future<void> _dispatchChatMessageNotifications({
+    required String myUid,
+    required String myName,
+    required String fallbackPeerUid,
+    required String previewText,
+  }) async {
+    try {
+      if (_isPublicOrDemoLiveRoom()) return;
+
+      if (!widget.isGroup) {
+        String peerUid = _cleanUidOnly(widget.targetUid.trim());
+        if (peerUid.isEmpty) {
+          peerUid = _cleanUidOnly((_targetUserProfile['id'] ?? '').toString());
+        }
+        if (peerUid.isEmpty) {
+          peerUid = _cleanUidOnly(fallbackPeerUid);
+        }
+        if (peerUid.isEmpty || peerUid == myUid || peerUid == 'peer') return;
+        unawaited(_shared.sendUserNotification(
+          recipientId: peerUid,
+          category: 'direct_message',
+          title: '$myName 傳來新私訊',
+          body: previewText,
+          targetType: 'chat',
+          targetId: myUid,
+          targetTitle: myName,
+        ));
+        return;
+      }
+
+      final String rawGid = (widget.groupId ?? '').trim();
+      final String normGid = _shared.normalizeGroupId(rawGid);
+      final String groupId = rawGid.isNotEmpty ? rawGid : normGid;
+      if (groupId.isEmpty) return;
+
+      final Set<String> memberUids = <String>{};
+      void collectUid(dynamic raw) {
+        final String uid = _cleanUidOnly((raw ?? '').toString());
+        if (uid.isNotEmpty && uid != myUid) {
+          memberUids.add(uid);
+        }
+      }
+
+      for (final item in _realGroupRecipients) {
+        if (item is Map) {
+          collectUid(
+              item['uid'] ?? item['userId'] ?? item['user_id'] ?? item['id']);
+        }
+      }
+
+      final List<String> cacheKeys = <String>[
+        if (rawGid.isNotEmpty) rawGid,
+        if (normGid.isNotEmpty && normGid != rawGid) normGid,
+      ];
+      for (final key in cacheKeys) {
+        final latestRow = _shared.getLatestGroupRow(key);
+        if (latestRow != null) {
+          collectUid(latestRow['creator_id'] ?? latestRow['host_id']);
+          final dynamic rawList =
+              latestRow['group_members'] ?? latestRow['members'];
+          if (rawList is List) {
+            for (final m in rawList) {
+              if (m is Map) {
+                collectUid(m['userId'] ?? m['user_id'] ?? m['id']);
+              }
+            }
+          }
+        }
+        final joinState = _shared.getOrCreateGroupJoinState(key);
+        if (joinState['members'] is List) {
+          for (final m in (joinState['members'] as List)) {
+            if (m is Map) {
+              collectUid(m['userId'] ?? m['user_id'] ?? m['id']);
+            }
+          }
+        }
+      }
+
+      if (memberUids.isEmpty) {
+        Map? row = await _supabase
+            .from('groups')
+            .select('creator_id, group_members')
+            .eq('id', groupId)
+            .maybeSingle();
+        if (row == null && normGid.isNotEmpty && normGid != groupId) {
+          row = await _supabase
+              .from('groups')
+              .select('creator_id, group_members')
+              .eq('id', normGid)
+              .maybeSingle();
+        }
+        if (row == null &&
+            normGid.isNotEmpty &&
+            'grp_$normGid' != groupId) {
+          row = await _supabase
+              .from('groups')
+              .select('creator_id, group_members')
+              .eq('id', 'grp_$normGid')
+              .maybeSingle();
+        }
+        if (row != null) {
+          collectUid(row['creator_id']);
+          final dynamic rawMembers = row['group_members'];
+          if (rawMembers is List) {
+            for (final m in rawMembers) {
+              if (m is Map) {
+                collectUid(m['userId'] ?? m['user_id'] ?? m['id']);
+              }
+            }
+          }
+        }
+      }
+
+      if (memberUids.isEmpty) return;
+      final List<String> cappedRecipients = memberUids.take(40).toList();
+      final String titleText = '${widget.chatTitle} 有新訊息';
+      final String bodyText = '$myName：$previewText';
+      for (final memberUid in cappedRecipients) {
+        unawaited(_shared.sendUserNotification(
+          recipientId: memberUid,
+          category: 'group_message',
+          title: titleText,
+          body: bodyText,
+          targetType: 'chat',
+          targetId: groupId,
+          targetTitle: widget.chatTitle,
+        ));
+      }
+    } catch (e) {
+      debugPrint('ℹ️ [_dispatchChatMessageNotifications] 略過: $e');
+    }
+  }
+
   Future<bool> _sendMessage(
     String text, {
     String type = 'text',
@@ -1625,22 +1808,16 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     String stickerLottie = '',
   }) async {
     if (_isGroupDismissed) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('此活動已結束或解散，僅供查看歷史紀錄',
-              style: TextStyle(fontWeight: _thinWeight)),
-          backgroundColor: Colors.redAccent,
-        ),
+      _shared.showTechBanner(
+        '活動已結束，僅供查看',
+        accentColor: const Color(0xFFFF4B2B),
       );
       return false;
     }
     if (_isPeerRestrictedForDm()) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('已封鎖或拉黑，無法發送訊息',
-              style: TextStyle(fontWeight: _thinWeight)),
-          backgroundColor: Colors.redAccent,
-        ),
+      _shared.showTechBanner(
+        '已封鎖或拉黑，無法發訊',
+        accentColor: const Color(0xFFFF4B2B),
       );
       return false;
     }
@@ -1684,7 +1861,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       'stickerVideo': stickerVideo,
       'stickerLottie': stickerLottie,
     };
-    if (type != 'sticker' && type != 'mini_emoji') _textController.clear();
+    if (type != 'sticker' &&
+        type != 'mini_emoji' &&
+        type != 'location' &&
+        type != 'photo') {
+      _textController.clear();
+    }
     if (!widget.isGroup) {
       _shared.recordDirectMessageSent(
         roomId: _computedRoomId,
@@ -1713,6 +1895,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       }
       return false;
     }
+    unawaited(_dispatchChatMessageNotifications(
+      myUid: cleanMe,
+      myName: _currentMyNickname,
+      fallbackPeerUid: targetRecipientId,
+      previewText: _buildNotificationPreviewText(trimmed, type),
+    ));
     if (mounted && !_isDisposed) {
       setState(() => _appendMessageIfUnique(newMsg));
       _scrollToLatestMessage(animated: true);
@@ -1826,7 +2014,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   }
 
   void _showMessageActionMenu(BuildContext context, Map msg) {
-    final String text = (msg['text'] ?? '').toString();
+    final String rawText = (msg['text'] ?? '').toString();
+    final String msgType = (msg['type'] ?? msg['msg_type'] ?? 'text').toString();
+    final String text = msgType == 'location'
+        ? PickedLocation.formatReadableCopyText(rawText)
+        : (msgType == 'photo' && rawText.trim().startsWith('http')
+            ? '[圖片]'
+            : rawText);
     final String msgId = (msg['id'] ?? '').toString();
     final String senderId =
         (msg['senderId'] ?? msg['sender_id'] ?? '').toString();
@@ -1997,7 +2191,19 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                         ],
                       ],
                     )
-                  : msgType == 'contact_card'
+                  : msgType == 'photo' && rawMsgText.trim().startsWith('http')
+                      ? _buildPhotoMessageBubble(
+                          context,
+                          rawMsgText.trim(),
+                          timeStr,
+                        )
+                  : msgType == 'location'
+                      ? _buildLocationMessageBubble(
+                          context,
+                          rawMsgText,
+                          timeStr,
+                        )
+                      : msgType == 'contact_card'
                       ? GestureDetector(
                           onTap: () {
                             final String targetUser =
@@ -2133,15 +2339,167 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     );
   }
 
+  final ImagePicker _chatImagePicker = ImagePicker();
+  bool _isUploadingChatPhoto = false;
+
+  Widget _buildPhotoMessageBubble(
+    BuildContext context,
+    String imageUrl,
+    String timeStr,
+  ) {
+    final Widget photoWidget = kIsWeb
+        ? Image.network(
+            imageUrl,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => const Center(
+              child: Icon(Icons.broken_image_outlined,
+                  color: Colors.white54, size: 32),
+            ),
+          )
+        : CachedNetworkImage(
+            imageUrl: imageUrl,
+            fit: BoxFit.cover,
+            memCacheWidth: 480,
+            placeholder: (_, __) => const Center(
+              child: SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: _neonCyan,
+                ),
+              ),
+            ),
+            errorWidget: (_, __, ___) => const Center(
+              child: Icon(Icons.broken_image_outlined,
+                  color: Colors.white54, size: 32),
+            ),
+          );
+
+    return GestureDetector(
+      onTap: () => _openFullScreenPhotoViewer(context, imageUrl),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: SizedBox(
+          width: 196,
+          height: 196,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Container(color: const Color(0xFF0D1420), child: photoWidget),
+              if (timeStr.isNotEmpty)
+                Positioned(
+                  right: 6,
+                  bottom: 6,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.62),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text(
+                      timeStr,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9.5,
+                        fontWeight: _thinWeight,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openFullScreenPhotoViewer(BuildContext context, String imageUrl) {
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.94),
+      builder: (dialogContext) => Stack(
+        children: [
+          Center(
+            child: InteractiveViewer(
+              minScale: 0.8,
+              maxScale: 4.0,
+              child: kIsWeb
+                  ? Image.network(imageUrl, fit: BoxFit.contain)
+                  : CachedNetworkImage(imageUrl: imageUrl, fit: BoxFit.contain),
+            ),
+          ),
+          Positioned(
+            top: 44,
+            right: 16,
+            child: Material(
+              color: Colors.black54,
+              shape: const CircleBorder(),
+              child: IconButton(
+                icon: const Icon(Icons.close_rounded, color: Colors.white),
+                onPressed: () => Navigator.pop(dialogContext),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickAndSendChatPhoto(ImageSource source) async {
+    if (_isGroupDismissed || _isUploadingChatPhoto) return;
+    if (_isPeerRestrictedForDm()) {
+      _shared.showTechBanner(
+        '已封鎖或拉黑，無法發訊',
+        accentColor: _neonRed,
+      );
+      return;
+    }
+    _isUploadingChatPhoto = true;
+    try {
+      final ImageSource effectiveSource =
+          kIsWeb ? ImageSource.gallery : source;
+      final XFile? picked = await _chatImagePicker.pickImage(
+        source: effectiveSource,
+        imageQuality: 82,
+        maxWidth: 1440,
+      );
+      if (picked == null || !mounted || _isDisposed) return;
+      _shared.showTechBanner('正在上傳照片...', accentColor: _neonCyan);
+      final String uploadedUrl = await _shared.uploadChatPhotoToSupabase(
+        picked,
+        roomId: _computedRoomId,
+      );
+      if (!mounted || _isDisposed) return;
+      if (uploadedUrl.isEmpty) {
+        _shared.showTechBanner('照片上傳失敗，請稍後重試', accentColor: _neonRed);
+        return;
+      }
+      await _sendMessage(uploadedUrl, type: 'photo');
+    } catch (e) {
+      debugPrint('❌ 聊天選取或上傳照片失敗: $e');
+      if (mounted && !_isDisposed) {
+        _shared.showTechBanner('無法讀取照片，請檢查相簿或相機權限', accentColor: _neonRed);
+      }
+    } finally {
+      _isUploadingChatPhoto = false;
+    }
+  }
+
   void _showPhotoActionSheet(BuildContext context) {
     if (_isGroupDismissed) return;
+    if (_isPeerRestrictedForDm()) {
+      _shared.showTechBanner('已封鎖或拉黑，無法發訊', accentColor: _neonRed);
+      return;
+    }
     showModalBottomSheet(
       context: context,
       backgroundColor: _panelDark,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (context) => DefaultTextStyle.merge(
+      builder: (sheetContext) => DefaultTextStyle.merge(
         style: const TextStyle(fontWeight: _thinWeight),
         child: SafeArea(
           child: Padding(
@@ -2158,23 +2516,24 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                           fontSize: 14,
                           fontWeight: _thinWeight)),
                   onTap: () {
-                    Navigator.pop(context);
-                    _sendMessage('[相簿照片] 分享了一張現場照片', type: 'photo');
+                    Navigator.pop(sheetContext);
+                    unawaited(_pickAndSendChatPhoto(ImageSource.gallery));
                   },
                 ),
-                ListTile(
-                  leading:
-                      const Icon(Icons.camera_alt_rounded, color: _brightCyan),
-                  title: const Text('拍照開 Camera',
-                      style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 14,
-                          fontWeight: _thinWeight)),
-                  onTap: () {
-                    Navigator.pop(context);
-                    _sendMessage('[相機拍攝] 即時拍了一張照片發送', type: 'photo');
-                  },
-                ),
+                if (!kIsWeb)
+                  ListTile(
+                    leading: const Icon(Icons.camera_alt_rounded,
+                        color: _brightCyan),
+                    title: const Text('即時拍照發送',
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            fontWeight: _thinWeight)),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      unawaited(_pickAndSendChatPhoto(ImageSource.camera));
+                    },
+                  ),
               ],
             ),
           ),
@@ -2248,12 +2607,191 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     );
   }
 
+  Widget _buildLocationMessageBubble(
+    BuildContext context,
+    String rawPayload,
+    String timeStr,
+  ) {
+    final PickedLocation loc = PickedLocation.tryParsePayload(rawPayload) ??
+        PickedLocation(
+          title: '分享位置',
+          address: rawPayload.trim().isNotEmpty ? rawPayload.trim() : '點擊查看地圖導航',
+        );
+    return GestureDetector(
+      onTap: () => LocationService.showNavigationDialog(
+        context: context,
+        title: loc.title,
+        address: loc.address,
+        subtitle: widget.isGroup ? '群聊分享位置' : '私聊分享位置',
+        latitude: loc.latitude,
+        longitude: loc.longitude,
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 196, maxWidth: 236),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              height: 70,
+              width: double.infinity,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(10),
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color(0xFF0C2233),
+                    Color(0xFF14354B),
+                    Color(0xFF0B1726),
+                  ],
+                ),
+                border: Border.all(
+                  color: _neonCyan.withValues(alpha: 0.35),
+                  width: 0.9,
+                ),
+              ),
+              child: Stack(
+                children: [
+                  Positioned(
+                    right: 10,
+                    top: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(99),
+                        border: Border.all(
+                          color: loc.hasCoordinates
+                              ? _neonCyan.withValues(alpha: 0.55)
+                              : Colors.white24,
+                          width: 0.8,
+                        ),
+                      ),
+                      child: Text(
+                        loc.hasCoordinates ? 'GPS 精準定位' : '地點分享',
+                        style: TextStyle(
+                          color: loc.hasCoordinates ? _brightCyan : Colors.white70,
+                          fontSize: 9.5,
+                          fontWeight: _thinWeight,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Center(
+                    child: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: _neonCyan.withValues(alpha: 0.16),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: _neonCyan, width: 1.2),
+                        boxShadow: [
+                          BoxShadow(
+                            color: _neonCyan.withValues(alpha: 0.42),
+                            blurRadius: 10,
+                          ),
+                        ],
+                      ),
+                      child: const Icon(
+                        Icons.location_on_rounded,
+                        color: _neonYellow,
+                        size: 20,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              loc.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            if (loc.address.isNotEmpty && loc.address != loc.title) ...[
+              const SizedBox(height: 2),
+              Text(
+                loc.address,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 11,
+                  height: 1.3,
+                  fontWeight: _thinWeight,
+                ),
+              ),
+            ],
+            const SizedBox(height: 6),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Flexible(
+                  child: Text(
+                    '點擊開啟地圖導航 ›',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: _neonCyan,
+                      fontSize: 10.5,
+                      fontWeight: _thinWeight,
+                    ),
+                  ),
+                ),
+                if (timeStr.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    timeStr,
+                    style: const TextStyle(
+                      color: _bubbleSubWhiteText,
+                      fontSize: 9.5,
+                      fontWeight: _thinWeight,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showLocationPickerAndSend() async {
+    if (_isGroupDismissed) return;
+    if (_isPeerRestrictedForDm()) {
+      _shared.showTechBanner(
+        '已封鎖或拉黑，無法發訊',
+        accentColor: _neonRed,
+      );
+      return;
+    }
+    final PickedLocation? picked = await LocationService.showLocationPickerSheet(
+      context: context,
+      sheetTitle: widget.isGroup ? '發送定位到群聊' : '發送我的位置',
+      confirmLabel: '發送此位置',
+      cityBias: _shared.currentUserCity,
+    );
+    if (picked == null || !mounted || _isDisposed) return;
+    await _sendMessage(
+      picked.encodePayload(),
+      type: 'location',
+    );
+  }
+
   void _handleFeaturePanelTap(BuildContext context, String label) {
     if (_isGroupDismissed) return;
     if (label == '照片') {
       _showPhotoActionSheet(context);
     } else if (label == '定位') {
-      _shared.showTechBanner('即將更新', accentColor: _neonCyan);
+      unawaited(_showLocationPickerAndSend());
     } else if (label == '名片') {
       _showContactCardPickerSheet(context);
     }
@@ -2363,13 +2901,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 onTap: () {
                   setState(() => _activeTheme = t);
                   Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('已切換聊天背景：$t',
-                          style: const TextStyle(fontWeight: _thinWeight)),
-                      backgroundColor: const Color(0xFF0E3A4A),
-                    ),
-                  );
+                  _shared.showTechBanner('已切換背景：$t');
                 },
               );
             }).toList(),
@@ -2438,14 +2970,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 }
                 if (mounted && !_isDisposed) {
                   setState(() {});
+                  if (!context.mounted) return;
                   Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('已刪除「${widget.chatTitle}」的聊天記錄',
-                          style: const TextStyle(fontWeight: _thinWeight)),
-                      backgroundColor: const Color(0xFF0E3A4A),
-                    ),
-                  );
+                  _shared.showTechBanner('已清空聊天記錄');
                 }
               },
               style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
@@ -2539,7 +3066,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 if (rawGid.isNotEmpty) {
                   await _removeMeFromGroupInSupabase(rawGid);
                 }
-                if (!mounted) return;
+                if (_isDisposed || !mounted || !context.mounted) return;
                 _shared.showTechBanner(
                   ok ? '已封鎖並退出群組' : '封鎖同步失敗',
                   accentColor: _neonRed,

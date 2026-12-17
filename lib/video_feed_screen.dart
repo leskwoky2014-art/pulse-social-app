@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -937,7 +938,7 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       String? subTitle, Map? currentVideo) async {
     if (!await _ensureLoggedIn('請先登入或註冊以參加活動')) return;
     await _loadGroupsFromSupabase();
-    if (_isDisposed || !mounted) return;
+    if (_isDisposed || !mounted || !context.mounted) return;
     final int activeJoined = _countMyActiveJoinedGroups();
     if (activeJoined >= _maxActiveJoinedLimit) {
       _showLimitDialog(
@@ -1019,6 +1020,7 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     required String groupTitle,
   }) async {
     if (!await _ensureLoggedIn('請先登入或註冊以參與留言')) return;
+    if (_isDisposed || !mounted || !context.mounted) return;
     _stopAllVideos();
     showModalBottomSheet(
       context: context,
@@ -1052,6 +1054,7 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
   }
   Future<void> _blacklistGroupAuthor(String hostUid, String hostName) async {
     if (!await _ensureLoggedIn('請先登入或註冊以拉黑發起人')) return;
+    if (_isDisposed || !mounted) return;
     final String cleanUid = hostUid.trim();
     if (cleanUid.isEmpty) return;
     final bool isFriend = _shared.localFriendsList.any((f) =>
@@ -1114,6 +1117,7 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     String hostName,
   ) async {
     if (!await _ensureLoggedIn('請先登入或註冊以舉報活動')) return;
+    if (_isDisposed || !mounted) return;
     if (groupId.isEmpty) return;
     const reasons = [
       '虛假活動或欺詐收費',
@@ -1244,6 +1248,7 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
   }
   void _showGroupMoreActionsSheet(Map currentVideo) async {
     if (!await _ensureLoggedIn('請先登入或註冊以使用更多操作')) return;
+    if (_isDisposed || !mounted) return;
     _stopAllVideos();
     final String groupId = (currentVideo['groupId'] ?? '').toString().trim();
     final String groupTitle = (currentVideo['title'] ?? '活動組局').toString();
@@ -1486,9 +1491,11 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
                                       offset: itemOffset,
                                       child: Transform.scale(
                                         scale: itemScale,
-                                        child: SizedBox(
-                                          width: controller.value.size.width,
-                                          height: controller.value.size.height,
+                                        child: AspectRatio(
+                                          aspectRatio:
+                                              controller.value.aspectRatio > 0
+                                                  ? controller.value.aspectRatio
+                                                  : 9 / 16,
                                           child: VideoPlayer(controller),
                                         ),
                                       ),
@@ -1714,25 +1721,7 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
                                   blurRadius: 10),
                             ],
                           ),
-                          child: displayHostAvatarUrl.isNotEmpty
-                              ? CachedNetworkImage(
-                                  imageUrl: displayHostAvatarUrl,
-                                  fit: BoxFit.cover,
-                                  memCacheWidth: 120,
-                                  memCacheHeight: 120,
-                                  fadeInDuration: Duration.zero,
-                                  fadeOutDuration: Duration.zero,
-                                  placeholder: (_, __) => const Icon(
-                                      Icons.person_outline_rounded,
-                                      color: _neonYellow,
-                                      size: 22),
-                                  errorWidget: (_, __, ___) => const Icon(
-                                      Icons.person_outline_rounded,
-                                      color: _neonYellow,
-                                      size: 22),
-                                )
-                              : const Icon(Icons.person_outline_rounded,
-                                  color: _neonYellow, size: 22),
+                          child: _buildHostAvatarImage(displayHostAvatarUrl),
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -2053,6 +2042,38 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
           textAlign: TextAlign.center,
         ),
       ),
+    );
+  }
+
+  Widget _buildHostAvatarImage(String url) {
+    final String clean = url.trim();
+    const Widget fallback = Icon(
+      Icons.person_outline_rounded,
+      color: _neonYellow,
+      size: 22,
+    );
+    if (clean.isEmpty) return fallback;
+    final String lower = clean.toLowerCase();
+    final bool isAnimated = lower.contains('.gif') ||
+        lower.contains('.apng') ||
+        lower.contains('_dyn_png') ||
+        lower.contains('_dyn/');
+    if (kIsWeb) {
+      return Image.network(
+        clean,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        errorBuilder: (_, __, ___) => fallback,
+      );
+    }
+    return CachedNetworkImage(
+      imageUrl: clean,
+      fit: BoxFit.cover,
+      memCacheWidth: isAnimated ? null : 120,
+      fadeInDuration: Duration.zero,
+      fadeOutDuration: Duration.zero,
+      placeholder: (_, __) => fallback,
+      errorWidget: (_, __, ___) => fallback,
     );
   }
 }
